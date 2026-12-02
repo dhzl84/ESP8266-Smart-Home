@@ -10,3 +10,5 @@ backup
 /.pio/
 /.cache/
 /version
+__pycache__/
+*.pyc

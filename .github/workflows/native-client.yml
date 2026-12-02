@@ -1,0 +1,42 @@
+name: native thermostat client
+
+# Python client for the native (no-MQTT) thermostat path in native/. Kept
+# separate from main.yml so the firmware build and cpplint gate stay untouched.
+
+on:
+  push:
+    paths:
+      - 'native/**'
+      - 'docs/thermostat-native-client.md'
+      - '.github/workflows/native-client.yml'
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'docs/thermostat-native-client.md'
+      - '.github/workflows/native-client.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: unittest (python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Byte-compile the package
+        run: python -m compileall -q native/thermostat_native native/tests
+
+      - name: Unit and end-to-end tests (stdlib only, no broker)
+        working-directory: native
+        run: python -m unittest discover -s tests -t . -v
