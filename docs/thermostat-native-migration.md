@@ -36,7 +36,7 @@ the rollback trivial).
 
 ```sh
 curl -s http://<device-ip>/api/state
-# {"target":"21.0","current":"20.4","humidity":"46.0","heat":1,"relay":1,"sensor":0,...}
+# {"target":21.0,"current":20.4,"humidity":46.0,"heat":1,"relay":1,"sensor":0,"angle":90,"log":42,"rssi":-61,"ch":6,"drops":0}
 ```
 
 If that returns HTML or 404, the device needs a firmware update before it can be used natively.
@@ -50,8 +50,9 @@ program reads a `THERMOSTAT_*` variable.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `THERMOSTAT_BACKEND` | `mqtt` | `mqtt` or `native`. An unset or blank value **keeps today's behaviour**. Any other value makes the process fail at startup - it never falls back silently. |
-| `THERMOSTAT_DEVICES` | `[]` | JSON array. Objects: `{"id","name","host","port","token"}`; plain strings are MQTT-only entries. |
+| `THERMOSTAT_BACKEND` | `mqtt` | `mqtt`, `native` or `both` (MQTT writes, native shadows read-only). An unset or blank value **keeps today's behaviour**. Any other value makes the process fail at startup - it never falls back silently. |
+| `THERMOSTAT_CONFIG` | unset | path to a YAML/JSON config file (section `thermostat`); the environment wins over it. YAML needs the `yaml` extra. |
+| `THERMOSTAT_DEVICES` | `[]` | JSON array. Objects: `{"id","name","host","port","token","backend"}`; plain strings are MQTT-only entries. |
 | `THERMOSTAT_MQTT_HOST` | `localhost` | broker address (mqtt only) |
 | `THERMOSTAT_MQTT_PORT` | `1883` | broker port |
 | `THERMOSTAT_MQTT_USERNAME` / `_PASSWORD` | unset | broker credentials |
@@ -59,9 +60,13 @@ program reads a `THERMOSTAT_*` variable.
 | `THERMOSTAT_MQTT_QOS` | `1` | publish/subscribe QoS |
 | `THERMOSTAT_MQTT_KEEPALIVE` | `60` | seconds |
 | `THERMOSTAT_MQTT_CLIENT_ID` | `thermostat-host` | must be unique per running instance |
-| `THERMOSTAT_HTTP_TIMEOUT` | `5` | seconds per HTTP request (native only) |
+| `THERMOSTAT_HTTP_TIMEOUT` | `3` | seconds per HTTP request (native only) |
 | `THERMOSTAT_POLL_INTERVAL` | `10` | seconds between polls; `0` disables the poller (native only) |
-| `THERMOSTAT_MAX_STATE_AGE` | `0` | seconds a cached snapshot may be reused; `0` = every `get_state()` performs a real read (native only) |
+| `THERMOSTAT_OFFLINE_AFTER` | `30` | seconds without a successful poll before a device counts as offline; converted to a failure count with the poll interval (native only) |
+
+`get_state()` never does I/O on either backend: it answers from the cache, and `refresh()` is the call
+that goes and looks now. That is why there is no max-state-age knob - the poller (native) or the
+retained state message (MQTT) decides how fresh the cache is.
 
 `id` is the chip id the firmware uses as MQTT node id and in the `dev` field of its state payload
 (lower-case hex, e.g. `5ccf7f1a2b3c`). A device object without `host` is rejected by the native
@@ -120,30 +125,36 @@ Do one device first, keep the rest on MQTT.
    python -m thermostat status
    ```
 
-   Expected: the device id, `online`, and target/current mode equal to the values from step 1:
+   Expected: the device id, its name, `online`, and target/current/mode equal to the values from step 1:
 
    ```
-   5ccf7f1a2b3c  online   mode=heat  heating  target=21.0C  current=20.4C  humidity=46.0%
+   5ccf7f1a2b3c  Living Room  online   mode=heat  heating  target=21.0C  current=20.4C  humidity=46.0%  [native]
    ```
 
    `name`, `ip`, `firmware` and `hysteresis` stay empty in native mode — the firmware's `/api/state`
-   does not carry them (see §6).
+   does not carry them (see §6); the name shown here comes from `THERMOSTAT_DEVICES`.
 4. **Check the write path** (this changes heating — do it on a device you can watch):
 
    ```sh
    PYTHONPATH=host THERMOSTAT_BACKEND=native \
    THERMOSTAT_DEVICES='[{"id":"5ccf7f1a2b3c","name":"Living room","host":"10.0.0.51"}]' \
    python -m thermostat set-temp 5ccf7f1a2b3c 21.5
-   # 5ccf7f1a2b3c  online   mode=heat  heating  target=21.5C  current=20.4C  humidity=46.0%
+   # 5ccf7f1a2b3c  Living room  online   mode=heat  heating  target=21.5C  current=20.4C  humidity=46.0%  [native]
 
    PYTHONPATH=host THERMOSTAT_BACKEND=native \
    THERMOSTAT_DEVICES='[{"id":"5ccf7f1a2b3c","name":"Living room","host":"10.0.0.51"}]' \
-   python -m thermostat set-mode 5ccf7f1a2b3c heat
+   python -m thermostat set-temp 5ccf7f1a2b3c 40    # out of range: clamped, and it says so
+   # clamped: target_c
+   # 5ccf7f1a2b3c  Living room  online   mode=heat  heating  target=25.0C  current=20.4C  humidity=46.0%  [native]
+
+   PYTHONPATH=host THERMOSTAT_BACKEND=native \
+   THERMOSTAT_DEVICES='[{"id":"5ccf7f1a2b3c","name":"Living room","host":"10.0.0.51"}]' \
+   python -m thermostat set-mode 5ccf7f1a2b3c off
    ```
 
    The printed line is the state the device reported *after* the command: the native backend reads
-   the state back and raises `CommandRejectedError` if the device did not apply it, instead of
-   pretending the command worked. Confirm on the device's own display/page.
+   the state back and raises `DeviceError`/`CommandTimeout` if the device did not apply it, instead
+   of pretending the command worked. Confirm on the device's own display/page.
 5. **Check offline detection:** pull the device's power (or block its IP) while watching:
 
    ```sh
@@ -152,10 +163,15 @@ Do one device first, keep the rest on MQTT.
    python -m thermostat watch
    ```
 
-   Expected within one poll interval plus `THERMOSTAT_HTTP_TIMEOUT`: one line with `OFFLINE`
-   (`5ccf7f1a2b3c  OFFLINE  mode=... target=...`); a `set-temp`/`set-mode` attempt meanwhile exits
-   with `error: thermostat ... unreachable` (exit code 2) instead of sending anything. Power it back
-   on: `online` again with the setpoint it had before (it is persisted on the device).
+   Expected within `THERMOSTAT_OFFLINE_AFTER` plus one poll interval: one line with `OFFLINE`
+
+   ```
+   offline  5ccf7f1a2b3c  Living room  OFFLINE  mode=heat  idle     target=21.0C  current=-  humidity=-  [native]
+   ```
+
+   A `set-temp`/`set-mode` attempt meanwhile exits with `error: [<id>] thermostat <id> is offline,
+   command refused (never queued)` (exit code 2) instead of sending anything. Power it back on:
+   `online` again with the setpoint it had before (it is persisted on the device).
 6. **Let it soak.** A day is enough to see the failure modes that matter (WiFi reconnects, the
    nightly planned restart, DHCP lease changes).
 7. **Repeat per device.** Only when every device is native can the broker be switched off.
@@ -202,28 +218,31 @@ firmware's real form posts, so a client that builds the wrong request fails the 
 ## 6. Known limitations of native mode versus MQTT
 
 1. **No push channel.** The device has no event stream; the host polls. Change latency is up to
-   `THERMOSTAT_POLL_INTERVAL` (default 10 s), and only devices with an active subscription are
-   polled. MQTT publishes on every change immediately.
+   `THERMOSTAT_POLL_INTERVAL` (default 10 s). MQTT publishes on every change immediately.
 2. **Offline detection is local.** MQTT learns about a dead device from the broker's last will —
-   instantly and independent of the host. Native mode notices after a failed read (poll interval +
-   `THERMOSTAT_HTTP_TIMEOUT`), and only while a poll or a `get_state()` happens.
+   instantly and independent of the host. Native mode counts failed polls and only flips to offline
+   after `THERMOSTAT_OFFLINE_AFTER` seconds without a successful read (default 30 s), so a device can
+   look `online` for that long after it died. `get_state()` never does I/O, so it cannot notice by
+   itself.
 3. **Fewer fields per snapshot.** `/api/state` carries `target`, `current`, `humidity`, `heat`,
    `relay`, `sensor`, `angle`, `log`, `rssi`, `ch`, `drops`. It has no `name`, no `ip`, no `firmware`
-   string and no `hysteresis` — those are `None` in native mode. Read them from the device page or
-   keep the MQTT path for diagnostics if you need them in the data stream.
+   string and no `hysteresis` — those are empty/`None` in native mode (`name` comes from the
+   inventory). Read them from the device page or keep the MQTT path for diagnostics if you need them
+   in the data stream.
 4. **Setpoint changes are relative.** The firmware's only machine-writable setpoint argument is
    `TargetStep` (±50 tenths of a degree, i.e. ±5 °C per request). The adapter reads the current
    target and steps to the requested value, verifying the result. Two hosts writing the same device
    at the same time can therefore race; run **one** host instance per device.
 5. **No authentication on the device.** `/api/state` and `POST /` are open to anyone who can reach the
-   device, exactly like its web page. The native adapter can send a shared secret as
-   `X-Auth-Token` (device key `token`), but current firmware **ignores** the header - it is there for
-   the token the design document proposes, not an active protection. Network isolation is the
-   control that exists today.
+   device, exactly like its web page. The native adapter can send a token as
+   `Authorization: Bearer <token>` (inventory key `token`), but current firmware **ignores** the
+   header - it is there for the token the design document proposes, not an active protection.
+   Network isolation is the control that exists today.
 6. **No discovery.** There is no scan: `THERMOSTAT_DEVICES` is the inventory. Add devices by hand.
 7. **No retained state across host restarts.** MQTT's retained messages let a restarted host show the
-   last known state before the first publish. A restarted native host has an empty cache; the first
-   `get_state()` blocks on the device (or returns `available=false` if it is down).
+   last known state before the first publish. A restarted native host starts with an empty cache and
+   fills it from a read during `start()`; a device that is down at that moment shows
+   `available=false` until the poller reaches it.
 8. **Same thermostat, fewer knobs.** `heat`/`off` only, 15.0-25.0 °C, 0.1 steps, no fan, no swing, no
    cooling — the firmware has one relay. `UnsupportedCommand` is raised for anything else.
 9. **Not a Home Assistant integration.** This repository ships a Python library, not an HA component.
@@ -289,15 +308,16 @@ Rollback time: one restart of the host. Device-side work: none.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `DeviceUnreachableError: ... unreachable: [Errno 111] Connection refused` | device off, wrong IP, or port 80 closed | `curl http://<ip>/api/state` from the host |
-| `ThermostatTimeoutError ... timed out after 5s` | device busy/flaky WiFi; ESP8266 serves one connection at a time | raise `THERMOSTAT_HTTP_TIMEOUT`, lower the poll rate, check RSSI on the device page |
-| `ProtocolError: state is not JSON` | a captive portal or reverse proxy in front of the device | address the device directly |
+| `DeviceUnreachable: ... [Errno 111] Connection refused` | device off, wrong IP, or port 80 closed | `curl http://<ip>/api/state` from the host |
+| `CommandTimeout: ... accepted {'target_c': 21.5} but no state message confirmed it` (MQTT) | the device did not publish the expected state in time; busy or flaky WiFi | raise the MQTT `confirm_timeout` in the config file, check the device's MQTT connection |
+| `CommandTimeout` on native | the read-back after a relative `TargetStep` did not match | lower the poll rate, raise `THERMOSTAT_HTTP_TIMEOUT`, check RSSI on the device page |
+| `ProtocolError: ... is not JSON` | a captive portal or reverse proxy in front of the device | address the device directly |
 | `GET /api/state answered HTTP 404` / HTML instead of JSON | firmware older than 2026.11.09 | update firmware |
-| setpoint unchanged after `set_setpoint` | the device clamps to 15.0-25.0 and ignores `TargetStep=0`; a delta of 0 is a no-op on purpose | ask for a value in range |
-| device flaps offline every few minutes | poll interval shorter than the device's WiFi reconnect time | `THERMOSTAT_POLL_INTERVAL` ≥ 10 s |
-| `UnknownDeviceError` | id not in `THERMOSTAT_DEVICES` (native does not discover) | add it to the inventory |
-| `thermostat backend is not open, command not sent` | `create_backend()` used without `open()` | wrap in `with` or call `open()` |
-| MQTT mode: `thermostat ... is offline, command not published` | retained availability is `offline` (broker or LWT) | check the device's MQTT connection on its page |
+| setpoint unchanged after `set_setpoint` | the device clamps to 15.0-25.0 and ignores `TargetStep=0`; a delta of 0 is a no-op on purpose | ask for a value in range; `CommandResult.clamped_fields` says when a clamp happened |
+| device flaps offline every few minutes | poll interval shorter than the device's WiFi reconnect time | `THERMOSTAT_POLL_INTERVAL` ≥ 10 s, `THERMOSTAT_OFFLINE_AFTER` ≥ 30 |
+| `UnknownDevice` | id not in `THERMOSTAT_DEVICES` (native does not discover) | add it to the inventory |
+| `DeviceOffline: thermostat ... is offline, command refused (never queued)` | the last poll or the retained availability says the device is away | wait for it to come back; `refresh()` on native, `get_state()` after the next MQTT message |
+| `UnsupportedCommand: native backend cannot set_hysteresis ...` | `/api/state` and the form handlers cannot carry it (design 5.6 is firmware that does not exist yet) | use the MQTT backend, or the device's own web page |
 
 ---
 
@@ -312,5 +332,7 @@ Rollback time: one restart of the host. Device-side work: none.
 | `host/thermostat/backend.py`, `types.py`, `errors.py` | the backend-agnostic interface |
 | `tests/e2e/` | the end-to-end suite documented above (`fake_device.py`, `fake_broker.py`) |
 | `host/thermostat/__main__.py` | the `python -m thermostat` CLI used in §4 and §7 |
-| `.github/workflows/main.yml` | CI job that runs the suite on every push |
+| `.github/workflows/host-tests.yml` | CI job for the interface/contract suite |
+| `.github/workflows/e2e-tests.yml` | CI job that runs `tests/e2e` on every push |
 | `docs/thermostat-native-design.md` | design background (ahead of the code, see §6) |
+| `docs/thermostat-mqtt-audit.md` | device-side inventory of the MQTT behaviour that had to be preserved |
