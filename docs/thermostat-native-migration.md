@@ -169,7 +169,7 @@ python -m pytest tests/e2e -v          # simulated device + real broker, both ba
 
 ## 5. What the automated tests cover
 
-`tests/e2e/` contains the end-to-end suite (19 tests; it starts a simulated ESP8266 and a minimal
+`tests/e2e/` contains the end-to-end suite (22 tests; it starts a simulated ESP8266 and a minimal
 MQTT 3.1.1 broker on loopback, so no service is needed):
 
 | Test | Proves |
@@ -187,6 +187,11 @@ MQTT 3.1.1 broker on loopback, so no service is needed):
 | `test_backend_switch.py::test_same_scenario_on_both_backends` | one environment variable flips the transport, same inventory |
 | `test_backend_switch.py::test_default_backend_is_mqtt` | unset variable keeps MQTT |
 | `test_backend_switch.py::test_unknown_backend_is_rejected` | a typo fails loudly |
+| `test_backend_switch.py::test_switch_keeps_the_device_list_working` | one `THERMOSTAT_DEVICES` JSON serves both transports |
+| `test_backend_switch.py::test_both_mode_writes_over_mqtt_and_shadows_native` | `THERMOSTAT_BACKEND=both` writes MQTT, native only watches |
+| `test_e2e_native.py::test_native_offline_command_is_refused` | a dead device yields `DeviceOffline`, not silence |
+| `test_e2e_native.py::test_native_unsupported_command_says_why` | hysteresis/name raise `UnsupportedCommand` on native |
+| `test_offline_transitions.py::test_native_subscriber_sees_the_recovery` | the way back reaches subscribers too |
 
 The simulator is at the wire level on purpose: it serves the firmware's real JSON and accepts the
 firmware's real form posts, so a client that builds the wrong request fails the suite.

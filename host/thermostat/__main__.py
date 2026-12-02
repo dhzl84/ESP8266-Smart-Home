@@ -1,5 +1,5 @@
 #  Copyright (c) 2026 dhzl84
-#  Distributed under the terms of the MIT license, see LICENSE in the repository root.
+#  Distributed under the terms of the GNU General Public License v3.0, see LICENSE in the repository root.
 """Command line access through whichever backend is configured.
 
 The reference call site: it imports the interface, the factory and nothing

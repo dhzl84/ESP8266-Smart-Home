@@ -1,5 +1,5 @@
 #  Copyright (c) 2026 dhzl84
-#  Distributed under the terms of the MIT license, see LICENSE in the repository root.
+#  Distributed under the terms of the GNU General Public License v3.0, see LICENSE in the repository root.
 """The interface test suite: one set of tests, run against both adapters.
 
 `harness` is parametrised over `mqtt` and `native` (tests/conftest.py), so every

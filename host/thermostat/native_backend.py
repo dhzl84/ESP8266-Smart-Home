@@ -1,5 +1,5 @@
 #  Copyright (c) 2026 dhzl84
-#  Distributed under the terms of the MIT license, see LICENSE in the repository root.
+#  Distributed under the terms of the GNU General Public License v3.0, see LICENSE in the repository root.
 """Native adapter: the device's own HTTP server, no broker in between.
 
 The wire work lives in the sibling package `native/thermostat_native` (built by

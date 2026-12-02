@@ -1,5 +1,5 @@
 #  Copyright (c) 2026 dhzl84
-#  Distributed under the terms of the MIT license, see LICENSE in the repository root.
+#  Distributed under the terms of the GNU General Public License v3.0, see LICENSE in the repository root.
 """The configuration switch (design 7.1): one variable decides the transport.
 
 This is the acceptance test of the card: `THERMOSTAT_BACKEND` changes the

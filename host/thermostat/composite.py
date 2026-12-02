@@ -1,5 +1,5 @@
 #  Copyright (c) 2026 dhzl84
-#  Distributed under the terms of the MIT license, see LICENSE in the repository root.
+#  Distributed under the terms of the GNU General Public License v3.0, see LICENSE in the repository root.
 """Router for `THERMOSTAT_BACKEND=both` and for a staged per-device rollout.
 
 Design section 7.1/7.3: `both` starts the MQTT backend (writes) and the native

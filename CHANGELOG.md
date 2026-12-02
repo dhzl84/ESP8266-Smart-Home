@@ -16,7 +16,7 @@ firmware reports (`r<year>.<month>.<patch>`, see `build_number.py`).
   known limitations versus MQTT, and the exact rollback steps.
 * `docs/thermostat-native-design.md`, `docs/thermostat-backends.md` - protocol design and the interface
   overview.
-* End-to-end test suite in `tests/e2e/` (19 tests) covering both backends against a simulated thermostat
+* End-to-end test suite in `tests/e2e/` (22 tests) covering both backends against a simulated thermostat
   and a minimal in-process MQTT 3.1.1 broker; `python -m thermostat status|set-temp|set-mode|watch` is the
   CLI for checking a real device.
 * CI job `integration` running the end-to-end suite (`pytest tests/e2e`).

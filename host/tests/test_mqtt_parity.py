@@ -1,5 +1,5 @@
 #  Copyright (c) 2026 dhzl84
-#  Distributed under the terms of the MIT license, see LICENSE in the repository root.
+#  Distributed under the terms of the GNU General Public License v3.0, see LICENSE in the repository root.
 """Wire level regression tests for the MQTT adapter.
 
 These freeze the firmware contract (src/c_mqtt.cpp, src/main.cpp): topics,

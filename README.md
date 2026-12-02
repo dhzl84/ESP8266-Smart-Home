@@ -52,6 +52,11 @@ export THERMOSTAT_DEVICES='["5ccf7f1a2b3c"]'
 export THERMOSTAT_BACKEND=native
 export THERMOSTAT_DEVICES='[{"id":"5ccf7f1a2b3c","name":"Living room","host":"10.0.0.51"}]'
 
+# staged cutover - MQTT writes, the native adapter shadows (read-only) and logs divergence
+export THERMOSTAT_BACKEND=both
+export THERMOSTAT_DEVICES='[{"id":"5ccf7f1a2b3c","name":"Living room","host":"10.0.0.51"}]'
+export THERMOSTAT_MQTT_HOST=10.0.0.20
+
 PYTHONPATH=host python -m thermostat status
 ```
 

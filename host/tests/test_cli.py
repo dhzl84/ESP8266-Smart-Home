@@ -1,5 +1,5 @@
 #  Copyright (c) 2026 dhzl84
-#  Distributed under the terms of the MIT license, see LICENSE in the repository root.
+#  Distributed under the terms of the GNU General Public License v3.0, see LICENSE in the repository root.
 """The CLI is the reference call site: it must work through the config switch.
 
 Nothing in thermostat/__main__.py knows a topic or a URL, so running it with

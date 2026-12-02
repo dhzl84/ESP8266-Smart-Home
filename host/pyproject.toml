@@ -8,7 +8,7 @@ version = "0.2.0"
 description = "Backend agnostic host access to the ESP8266 smart home thermostats (MQTT or native HTTP)"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = { text = "GPL-3.0-only" }
 dependencies = []
 
 [project.optional-dependencies]

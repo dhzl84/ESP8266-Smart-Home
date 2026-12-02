@@ -1,5 +1,5 @@
 #  Copyright (c) 2026 dhzl84
-#  Distributed under the terms of the MIT license, see LICENSE in the repository root.
+#  Distributed under the terms of the GNU General Public License v3.0, see LICENSE in the repository root.
 """The one place that decides which backend runs (design section 7.1).
 
     backend = build_backend(settings)      # THERMOSTAT_BACKEND decides

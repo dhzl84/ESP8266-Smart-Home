@@ -1,5 +1,5 @@
 #  Copyright (c) 2026 dhzl84
-#  Distributed under the terms of the MIT license, see LICENSE in the repository root.
+#  Distributed under the terms of the GNU General Public License v3.0, see LICENSE in the repository root.
 """MQTT adapter - the reference behaviour, unchanged on the wire.
 
 The firmware (src/c_mqtt.cpp, src/main.cpp) publishes and subscribes these
