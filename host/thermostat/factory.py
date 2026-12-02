@@ -41,6 +41,10 @@ _instance: BackendBase | None = None
 
 ClientFactory = Callable[[NativeDevice], Any]
 
+#: the only place a backend name is resolved (design 7.1); a further transport
+#: is one more entry here plus its adapter module
+BACKEND_REGISTRY: dict[str, Callable[..., BackendBase]] = {}
+
 
 def _mqtt_backend(settings: BackendSettings, devices: Sequence[DeviceConfig], client: Any = None) -> BackendBase:
     if not devices:
@@ -108,8 +112,22 @@ def build_backend(
     """Build the backend(s) the configuration selects. Does not start them."""
     settings = settings or settings_from_env()
 
+    def build(name: str, devices: Sequence[DeviceConfig], *, shadow: bool = False) -> BackendBase:
+        factory = BACKEND_REGISTRY.get(name)
+        if factory is None:
+            raise ValueError(f"no backend registered under {name!r}; known: {sorted(BACKEND_REGISTRY)}")
+        if name == BACKEND_MQTT:
+            return factory(settings, devices, client=mqtt_client)
+        return factory(
+            settings,
+            devices,
+            client_factory=native_client_factory,
+            poller_factory=native_poller_factory,
+            poll_interval=native_poll_interval,
+        )
+
     # which backend writes which device
-    writes: dict[str, list[DeviceConfig]] = {BACKEND_MQTT: [], BACKEND_NATIVE: []}
+    writes: dict[str, list[DeviceConfig]] = {name: [] for name in BACKEND_REGISTRY}
     for device in settings.devices:
         if settings.backend == BACKEND_BOTH:
             target = device.backend or BACKEND_MQTT
@@ -127,28 +145,14 @@ def build_backend(
         raise ValueError("no thermostats configured: set THERMOSTAT_DEVICES or the inventory in the config file")
 
     backends: dict[str, BackendBase] = {}
-    if writes[BACKEND_MQTT]:
-        backends[BACKEND_MQTT] = _mqtt_backend(settings, writes[BACKEND_MQTT], mqtt_client)
-    if writes[BACKEND_NATIVE]:
-        backends[BACKEND_NATIVE] = _native_backend(
-            settings,
-            writes[BACKEND_NATIVE],
-            client_factory=native_client_factory,
-            poller_factory=native_poller_factory,
-            poll_interval=native_poll_interval,
-        )
+    for name, devices in writes.items():
+        if devices:
+            backends[name] = build(name, devices)
 
     shadows: list[BackendBase] = []
     if settings.backend == BACKEND_BOTH and writes[BACKEND_MQTT]:
         # native polls the devices MQTT writes, compares states, never writes
-        shadow = _native_backend(
-            settings,
-            writes[BACKEND_MQTT],
-            client_factory=native_client_factory,
-            poller_factory=native_poller_factory,
-            poll_interval=native_poll_interval,
-        )
-        shadows.append(shadow)
+        shadows.append(build(BACKEND_NATIVE, writes[BACKEND_MQTT], shadow=True))
 
     if len(backends) == 1 and not shadows:
         return next(iter(backends.values()))
@@ -183,3 +187,14 @@ def reset_backend() -> None:
     global _instance
     with _lock:
         _instance = None
+
+
+def register_backend(name: str, factory: Callable[..., BackendBase]) -> None:
+    """Add a transport: `{name: factory}` is the only place a name is resolved."""
+    key = name.strip().lower()
+    if not key:
+        raise ValueError("a backend name must not be empty")
+    BACKEND_REGISTRY[key] = factory
+
+
+BACKEND_REGISTRY.update({BACKEND_MQTT: _mqtt_backend, BACKEND_NATIVE: _native_backend})

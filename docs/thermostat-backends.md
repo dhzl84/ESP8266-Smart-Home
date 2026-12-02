@@ -170,7 +170,7 @@ round trips); MQTT publishes the absolute value in one message. When the design'
 ## Tests
 
 ```
-cd host && python -m pytest           # 105 tests
+cd host && python -m pytest           # 107 tests
 cd native && python -m pytest         # 88 tests (the client's own suite)
 ```
 

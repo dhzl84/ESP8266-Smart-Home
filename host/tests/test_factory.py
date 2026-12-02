@@ -109,6 +109,63 @@ def test_a_per_device_override_routes_that_device():
     assert isinstance(backend._routes["bbbb"], MqttThermostatBackend)  # noqa: SLF001
 
 
+def test_the_registry_is_the_only_place_a_name_is_resolved():
+    from thermostat.factory import BACKEND_REGISTRY
+
+    assert set(BACKEND_REGISTRY) == {BACKEND_MQTT, BACKEND_NATIVE}
+
+
+def test_a_new_transport_is_one_registry_entry(monkeypatch):
+    import thermostat.factory as factory_module
+    from thermostat.backend import BackendBase
+    from thermostat.config import MqttSettings
+    from thermostat.types import DeviceInfo
+
+    class NullBackend(BackendBase):
+        backend_name = "null"
+
+        async def start(self) -> None:
+            self._started = True
+
+        async def stop(self) -> None:
+            self._stopped = True
+
+        async def list_devices(self):
+            return [DeviceInfo(device_id="x", backend="null")]
+
+        async def get_state(self, device_id):
+            return await super().get_state(device_id)
+
+        async def set_setpoint(self, device_id, celsius):
+            raise NotImplementedError
+
+        async def set_mode(self, device_id, mode):
+            raise NotImplementedError
+
+    calls = []
+
+    def factory(settings, devices, **kwargs):
+        calls.append((settings, devices))
+        return NullBackend([d.device_id for d in devices])
+
+    factory_module.register_backend("null", factory)
+    import thermostat.config as config_module
+
+    monkeypatch.setattr(config_module, "SUPPORTED_BACKENDS", (*config_module.SUPPORTED_BACKENDS, "null"))
+    try:
+        backend = build_backend(
+            BackendSettings(
+                backend="null",
+                devices=parse_devices('["x"]'),
+                mqtt=MqttSettings(),
+            )
+        )
+        assert isinstance(backend, NullBackend)
+        assert calls and calls[0][1][0].device_id == "x"
+    finally:
+        factory_module.BACKEND_REGISTRY.pop("null", None)
+
+
 def test_devices_accept_objects_and_plain_ids():
     devices = parse_devices(
         '[{"id": "a1", "name": "Kitchen", "host": "10.0.0.5", "port": 81, "token": "t"}, "b2"]'
