@@ -387,10 +387,18 @@ class NativeThermostatBackend(ThermostatBackend):
         try:
             data = self._transport.read_state(device)
         except DeviceUnreachableError:
+            offline = None
             with self._lock:
                 cached = self._states.get(device_id)
                 if cached is not None:
                     self._states[device_id] = cached.with_updates(available=False)
+                    if cached.available:
+                        # publish the transition, not every failed poll: a subscriber
+                        # (``thermostat watch``) must learn that the device went away.
+                        # Outside the lock - a subscriber may call get_state().
+                        offline = self._states[device_id]
+            if offline is not None:
+                self._publish_state(offline)
             raise
         state = state_from_api(data, device_id, available=True)
         with self._lock:
