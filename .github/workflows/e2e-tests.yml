@@ -10,12 +10,14 @@ on:
     paths:
       - 'tests/e2e/**'
       - 'host/**'
+      - 'native/**'
       - 'pytest.ini'
       - '.github/workflows/e2e-tests.yml'
   pull_request:
     paths:
       - 'tests/e2e/**'
       - 'host/**'
+      - 'native/**'
       - 'pytest.ini'
       - '.github/workflows/e2e-tests.yml'
 
@@ -30,6 +32,6 @@ jobs:
       - name: install test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest paho-mqtt
+          pip install pytest pytest-asyncio paho-mqtt
       - name: end-to-end tests, both backends
         run: python -m pytest tests/e2e -v

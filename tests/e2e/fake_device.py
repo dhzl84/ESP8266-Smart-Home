@@ -83,14 +83,18 @@ class ThermostatCore:
 
     # -- readings --------------------------------------------------------
     def state_json(self) -> str:
-        """The exact shape of ``GET /api/state`` (src/website.cpp)."""
+        """The exact shape of ``GET /api/state`` (src/website.cpp).
+
+        The firmware writes plain JSON numbers - ``\"target\":21.0``,
+        ``\"current\":null`` - not the quoted strings of the MQTT payload
+        (that payload is string-typed on purpose). A simulator that sends
+        strings here would let a lenient decoder pass and fail on a real device.
+        """
         with self.lock:
-            current = f"{self.current:.1f}" if self.sensor_ok else "null"
-            humidity = f"{self.humidity:.1f}" if self.sensor_ok else "null"
             return json.dumps({
-                "target": f"{self.target:.1f}",
-                "current": current,
-                "humidity": humidity,
+                "target": _round1(self.target),
+                "current": _round1(self.current) if self.sensor_ok else None,
+                "humidity": _round1(self.humidity) if self.sensor_ok else None,
                 "heat": 1 if self.mode == "heat" else 0,
                 "relay": 1 if self.heating else 0,
                 "sensor": 0 if self.sensor_ok else 1,
