@@ -10,7 +10,7 @@ backup
 /.pio/
 /.cache/
 /version
-# python host tooling (host/)
+# python tooling (host/, native/)
 __pycache__/
 *.py[cod]
 .venv/
