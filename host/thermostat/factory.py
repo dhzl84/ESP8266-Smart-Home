@@ -1,125 +1,185 @@
 #  Copyright (c) 2026 dhzl84
 #  Distributed under the terms of the MIT license, see LICENSE in the repository root.
-"""The single place that decides which backend runs.
+"""The one place that decides which backend runs (design section 7.1).
 
-``create_backend()`` is the dependency injection point: the rest of the program
-receives a :class:`~thermostat.backend.ThermostatBackend` and cannot tell MQTT
-from native. Switching transports is one environment variable, no code change:
+    backend = build_backend(settings)      # THERMOSTAT_BACKEND decides
+    await backend.start()
+    state = await backend.get_state(device_id)
 
-    THERMOSTAT_BACKEND=mqtt     # default, today's behaviour
-    THERMOSTAT_BACKEND=native   # direct HTTP to the device, no broker
+`build_backend` resolves the name in a registry, so a third transport is a new
+entry there and nothing else. With `both`, the MQTT backend writes and the
+native backend runs in shadow mode (read-only) - the design's staged rollout /
+M1 phase. Per-device `backend:` overrides route single devices, which is M2.
 
-``build_backend()`` never opens the backend; the caller does that (or uses the
-object as a context manager). ``get_backend()`` is the process wide instance
-for scripts that want the injection done once.
+Adapters can be injected, which is how the tests run the same contract suite
+against a fake broker and a fake device:
 
-Adapters can also be injected explicitly - that is how the tests run the same
-contract suite against a fake broker and a fake device:
-
-    create_backend(settings, mqtt_client=fake_broker)
-    create_backend(settings, native_transport=fake_device.transport())
+    build_backend(settings, mqtt_client=fake_broker)
+    build_backend(settings, native_client_factory=fake_client_factory)
 """
 
 from __future__ import annotations
 
 import threading
-from typing import Any
+from typing import Any, Callable, Sequence
 
-from .backend import ThermostatBackend
+from .backend import BackendBase
+from .composite import CompositeBackend
 from .config import (
+    BACKEND_BOTH,
     BACKEND_MQTT,
     BACKEND_NATIVE,
     BackendSettings,
+    DeviceConfig,
     settings_from_env,
 )
 from .mqtt_backend import MqttDevice, MqttThermostatBackend
 from .native_backend import NativeDevice, NativeThermostatBackend
 
 _lock = threading.Lock()
-_instance: ThermostatBackend | None = None
+_instance: BackendBase | None = None
+
+ClientFactory = Callable[[NativeDevice], Any]
 
 
-def create_backend(
-    settings: BackendSettings | None = None,
-    *,
-    mqtt_client: Any | None = None,
-    native_transport: Any | None = None,
-    open_backend: bool = False,
-) -> ThermostatBackend:
-    """Build (and optionally open) the backend ``settings.backend`` selects."""
-    settings = settings or settings_from_env()
-
-    if settings.backend == BACKEND_MQTT:
-        backend = _create_mqtt(settings, mqtt_client)
-    elif settings.backend == BACKEND_NATIVE:
-        backend = _create_native(settings, native_transport)
-    else:  # pragma: no cover - BackendSettings validates already
-        raise ValueError(f"unsupported backend: {settings.backend!r}")
-
-    if open_backend:
-        backend.open()
-    return backend
-
-
-def _create_mqtt(settings: BackendSettings, client: Any | None) -> MqttThermostatBackend:
-    from .mqtt_backend import default_client
-
+def _mqtt_backend(settings: BackendSettings, devices: Sequence[DeviceConfig], client: Any = None) -> BackendBase:
+    if not devices:
+        raise ValueError("no devices configured for the MQTT backend")
     if client is None:
-        client = default_client(settings.mqtt.client_id)
-        connect_args: tuple[str, int] | None = (settings.mqtt.host, settings.mqtt.port)
-        if settings.mqtt.username:
-            client.username_pw_set(settings.mqtt.username, settings.mqtt.password or None)
-    else:
-        # an injected client is assumed to be connected/configured by the test
-        connect_args = None
-
-    devices = [
-        MqttDevice(node_id=device.device_id, name=device.name) for device in settings.devices
-    ]
+        client = _default_mqtt_client(settings)
     return MqttThermostatBackend(
         client,
-        devices,
+        [MqttDevice(node_id=d.device_id, name=d.name) for d in devices],
         prefix=settings.mqtt.prefix,
         qos=settings.mqtt.qos,
-        connect_args=connect_args,
+        connect_args=(settings.mqtt.host, settings.mqtt.port),
         keepalive=settings.mqtt.keepalive,
-        owns_client=True,
+        confirm_timeout=settings.mqtt.confirm_timeout,
     )
 
 
-def _create_native(settings: BackendSettings, transport: Any | None) -> NativeThermostatBackend:
-    devices = [
+def _default_mqtt_client(settings: BackendSettings) -> Any:
+    from .mqtt_backend import default_client
+
+    client = default_client(settings.mqtt.client_id)
+    if settings.mqtt.username:
+        client.username_pw_set(settings.mqtt.username, settings.mqtt.password or None)
+    return client
+
+
+def _native_backend(
+    settings: BackendSettings,
+    devices: Sequence[DeviceConfig],
+    *,
+    client_factory: ClientFactory | None = None,
+    poller_factory: Any = None,
+    poll_interval: float | None = None,
+) -> BackendBase:
+    native_devices = [
         NativeDevice(
-            device_id=device.device_id,
-            host=device.require_host(),
-            port=device.port,
-            name=device.name,
-            token=device.token,
+            device_id=d.device_id,
+            host=d.require_host(),
+            port=d.port,
+            name=d.name,
+            token=d.token,
         )
-        for device in settings.devices
+        for d in devices
     ]
     return NativeThermostatBackend(
-        devices,
-        transport=transport,
+        native_devices,
+        poll_interval=settings.native.poll_interval if poll_interval is None else poll_interval,
+        offline_after=settings.native.offline_after_polls,
         timeout=settings.native.timeout,
-        poll_interval=settings.native.poll_interval,
-        max_state_age=settings.native.max_state_age,
+        retries=settings.native.retries,
+        confirm_timeout=settings.native.confirm_timeout,
+        client_factory=client_factory,
+        poller_factory=poller_factory,
     )
 
 
-def get_backend(settings: BackendSettings | None = None, *, open_backend: bool = True) -> ThermostatBackend:
+def build_backend(
+    settings: BackendSettings | None = None,
+    *,
+    mqtt_client: Any = None,
+    native_client_factory: ClientFactory | None = None,
+    native_poller_factory: Any = None,
+    native_poll_interval: float | None = None,
+) -> BackendBase:
+    """Build the backend(s) the configuration selects. Does not start them."""
+    settings = settings or settings_from_env()
+
+    # which backend writes which device
+    writes: dict[str, list[DeviceConfig]] = {BACKEND_MQTT: [], BACKEND_NATIVE: []}
+    for device in settings.devices:
+        if settings.backend == BACKEND_BOTH:
+            target = device.backend or BACKEND_MQTT
+        else:
+            target = device.backend or settings.backend
+        if target == BACKEND_BOTH:  # a per-device "both" makes no sense; it writes
+            target = settings.backend if settings.backend != BACKEND_BOTH else BACKEND_MQTT
+        if target not in writes:
+            raise ValueError(f"device {device.device_id!r} names an unsupported backend {target!r}")
+        writes[target].append(device)
+
+    if not settings.devices and settings.backend != BACKEND_BOTH:
+        # an empty inventory is legal (discovery may fill it later), but a
+        # backend without devices cannot do anything useful
+        raise ValueError("no thermostats configured: set THERMOSTAT_DEVICES or the inventory in the config file")
+
+    backends: dict[str, BackendBase] = {}
+    if writes[BACKEND_MQTT]:
+        backends[BACKEND_MQTT] = _mqtt_backend(settings, writes[BACKEND_MQTT], mqtt_client)
+    if writes[BACKEND_NATIVE]:
+        backends[BACKEND_NATIVE] = _native_backend(
+            settings,
+            writes[BACKEND_NATIVE],
+            client_factory=native_client_factory,
+            poller_factory=native_poller_factory,
+            poll_interval=native_poll_interval,
+        )
+
+    shadows: list[BackendBase] = []
+    if settings.backend == BACKEND_BOTH and writes[BACKEND_MQTT]:
+        # native polls the devices MQTT writes, compares states, never writes
+        shadow = _native_backend(
+            settings,
+            writes[BACKEND_MQTT],
+            client_factory=native_client_factory,
+            poller_factory=native_poller_factory,
+            poll_interval=native_poll_interval,
+        )
+        shadows.append(shadow)
+
+    if len(backends) == 1 and not shadows:
+        return next(iter(backends.values()))
+
+    routes: dict[str, BackendBase] = {}
+    for name, devices in writes.items():
+        backend = backends.get(name)
+        if backend is None:
+            continue
+        for device in devices:
+            routes[device.device_id] = backend
+    return CompositeBackend(routes, shadows=shadows)
+
+
+def get_backend(settings: BackendSettings | None = None, *, start: bool = False) -> BackendBase:
     """Process wide backend, created on first use (dependency injection helper)."""
     global _instance
     with _lock:
         if _instance is None:
-            _instance = create_backend(settings, open_backend=open_backend)
+            _instance = build_backend(settings)
         return _instance
 
 
+async def get_started_backend(settings: BackendSettings | None = None) -> BackendBase:
+    backend = get_backend(settings)
+    await backend.start()
+    return backend
+
+
 def reset_backend() -> None:
-    """Close and forget the process wide backend (tests, reconfiguration)."""
+    """Forget the process wide backend (tests, reconfiguration)."""
     global _instance
     with _lock:
-        if _instance is not None:
-            _instance.close()
-            _instance = None
+        _instance = None

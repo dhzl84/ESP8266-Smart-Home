@@ -1,100 +1,146 @@
 #  Copyright (c) 2026 dhzl84
 #  Distributed under the terms of the MIT license, see LICENSE in the repository root.
-"""The backend agnostic thermostat interface.
+"""The backend agnostic thermostat interface (design section 6.2/6.3).
 
-Everything above this module - a Home Assistant bridge, a dashboard, a cron
-script - talks to :class:`ThermostatBackend` only. It never imports paho, never
-builds a topic, never knows a URL. Which transport is underneath is decided once,
-in :mod:`thermostat.factory`, from ``THERMOSTAT_BACKEND``.
+`ThermostatBackend` is the protocol every adapter implements; `BackendBase` is
+the shared machinery (cache, revisions, availability transitions, ordered
+subscription delivery) so the adapters only contain transport code.
 
-Contract (identical for every implementation, enforced by
-tests/test_contract.py, which runs the same suite against each adapter):
+Semantics every backend satisfies - this is what makes them interchangeable:
 
-``open()``
-    Make the backend usable: connect the broker / start the poller. Idempotent.
-``close()``
-    Release every resource. Idempotent. Commands after ``close()`` raise
-    :class:`~thermostat.errors.DeviceUnreachableError`.
-``list_devices()``
-    The configured thermostats with their current reachability.
-``get_state(device_id)``
-    The last known snapshot. A device that is offline (or was never seen)
-    returns a snapshot with ``available=False`` instead of raising - an offline
-    thermostat is a state, not an error.
-``set_setpoint(device_id, value)``
-    Set the target temperature in degC, rounded to 0.1 and clamped to
-    15.0..25.0 (the firmware range). Returns the snapshot the backend knows
-    right after the command.
-``set_mode(device_id, mode)``
-    Switch between heat and off. Same return value as ``set_setpoint``.
-``subscribe(callback)``
-    Push every state change to ``callback(ThermostatState)``. Returns a
-    :class:`Subscription`; use it as a context manager or ``close()`` it.
-
-A command for a device that is known to be offline raises
-:class:`~thermostat.errors.DeviceUnreachableError` - both backends refuse to
-publish into the void, so callers see the same failure no matter the transport.
+1. `get_state` performs **no I/O**: it answers from the cache and reports
+   `available=False` for a device that never answered. `refresh` is the call
+   that goes and looks now.
+2. A device that is offline never raises from `get_state`; a mutation on it
+   raises `DeviceOffline` and is not queued.
+3. `set_setpoint` clamps to 15.0..25.0 instead of raising (firmware parity) and
+   reports `CommandResult.clamped_fields`.
+4. `set_mode` with anything that is not heat/off raises `InvalidArgument`.
+5. `accepted=True` only when the resulting state was observed.
+6. `subscribe` fires `initial` once per device, then `update`/`online`/`offline`/
+   `reboot`; callbacks are awaited in order, and a slow callback never blocks
+   the transport (it is awaited in its own consumer task).
+7. Values are already normalised: enums, floats, `None` - no wire strings.
 """
 
 from __future__ import annotations
 
 import abc
+import asyncio
+import inspect
 import logging
 import threading
-from typing import Callable, Iterable, Sequence
+from typing import Awaitable, Callable, Protocol, Sequence, runtime_checkable
 
-from .errors import DeviceUnreachableError, UnknownDeviceError
-from .types import DeviceInfo, Mode, ThermostatState, clamp_setpoint
+from .errors import DeviceOffline, InvalidArgument, UnknownDevice
+from .types import (
+    TARGET_TEMP_MAX,
+    TARGET_TEMP_MIN,
+    CommandResult,
+    DeviceInfo,
+    Mode,
+    StateChange,
+    ThermostatState,
+    changed_fields,
+    clamp_setpoint,
+    state_kind,
+    utcnow,
+)
 
-StateCallback = Callable[[ThermostatState], None]
+StateCallback = Callable[[StateChange], Awaitable[None] | None]
 
 log = logging.getLogger(__name__)
 
+#: canonical capability names, a subset of the mutation methods below
+CAP_SET_SETPOINT = "set_setpoint"
+CAP_SET_MODE = "set_mode"
+CAP_SET_HYSTERESIS = "set_hysteresis"
+CAP_SET_CALIBRATION = "set_calibration"
+CAP_SET_NAME = "set_name"
+CAP_SET_OUTSIDE = "set_outside_temperature"
+CAP_RESTART = "request_restart"
+CAP_UPDATE = "request_firmware_update"
+ALL_CAPABILITIES = frozenset(
+    {
+        CAP_SET_SETPOINT,
+        CAP_SET_MODE,
+        CAP_SET_HYSTERESIS,
+        CAP_SET_CALIBRATION,
+        CAP_SET_NAME,
+        CAP_SET_OUTSIDE,
+        CAP_RESTART,
+        CAP_UPDATE,
+    }
+)
+
+
+@runtime_checkable
+class ThermostatBackend(Protocol):
+    """What the application codes against. Nothing transport specific here."""
+
+    async def start(self) -> None: ...
+    async def stop(self) -> None: ...
+
+    async def list_devices(self) -> Sequence[DeviceInfo]: ...
+    async def get_state(self, device_id: str) -> ThermostatState: ...
+    async def refresh(self, device_id: str) -> ThermostatState: ...
+
+    async def set_setpoint(self, device_id: str, celsius: float) -> CommandResult: ...
+    async def set_mode(self, device_id: str, mode: Mode) -> CommandResult: ...
+    async def set_hysteresis(self, device_id: str, celsius: float) -> CommandResult: ...
+    async def set_calibration(
+        self, device_id: str, *, factor: int | None = None, offset: float | None = None
+    ) -> CommandResult: ...
+    async def set_name(self, device_id: str, name: str) -> CommandResult: ...
+    async def set_outside_temperature(self, device_id: str, celsius: float | None) -> CommandResult: ...
+    async def request_restart(self, device_id: str) -> CommandResult: ...
+    async def request_firmware_update(self, device_id: str) -> CommandResult: ...
+
+    def subscribe(self, callback: StateCallback) -> "Subscription": ...
+
 
 class Subscription:
-    """Handle of a subscription; also a context manager.
+    """Handle of a subscription; a context manager with `close()`.
 
-    The backend only starts pushing once :meth:`start` ran, so a subscriber can
-    register before ``backend.open()``. Reserved for adapters: the callback is
-    invoked from the transport's thread (MQTT network loop / poller thread).
+    Delivery is ordered per subscription: the transport hands changes to a queue
+    from whatever thread it runs on, one consumer task awaits the callback, so a
+    slow callback slows its own subscription only.
     """
 
-    def __init__(self, backend: "ThermostatBackend", callback: StateCallback) -> None:
+    def __init__(self, backend: "BackendBase", callback: StateCallback, loop: asyncio.AbstractEventLoop) -> None:
         self._backend = backend
         self._callback = callback
-        self._lock = threading.Lock()
+        self._loop = loop
+        self._queue: asyncio.Queue[StateChange] = asyncio.Queue()
+        self._task: asyncio.Task[None] | None = None
         self._active = False
         self._closed = False
 
     # -- public ---------------------------------------------------------
     @property
     def active(self) -> bool:
-        with self._lock:
-            return self._active and not self._closed
+        return self._active and not self._closed
 
     def start(self) -> "Subscription":
-        notify = False
-        with self._lock:
-            if self._closed:
-                raise RuntimeError("subscription is closed")
-            if not self._active:
-                self._active = True
-                notify = True
-        if notify:
-            # outside the lock: the hook may deliver synchronously through _deliver()
+        if self._closed:
+            raise RuntimeError("subscription is closed")
+        if not self._active:
+            self._active = True
+            self._task = self._loop.create_task(self._consume())
             self._backend._subscription_started(self)
         return self
 
-    def pause(self) -> None:
-        with self._lock:
-            self._active = False
-
     def close(self) -> None:
-        with self._lock:
-            if self._closed:
-                return
-            self._closed = True
-            self._active = False
+        if self._closed:
+            return
+        self._closed = True
+        self._active = False
+        task, self._task = self._task, None
+        if task is not None:
+            try:
+                self._loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:  # loop already closed
+                pass
         self._backend._subscription_closed(self)
 
     def __enter__(self) -> "Subscription":
@@ -104,129 +150,205 @@ class Subscription:
         self.close()
 
     # -- internal -------------------------------------------------------
-    def _deliver(self, state: ThermostatState) -> None:
+    def _deliver(self, change: StateChange) -> None:
+        """Thread safe: callable from the paho thread or the poller thread."""
         if not self.active:
             return
         try:
-            self._callback(state)
-        except Exception:  # a broken subscriber must not kill the transport thread
-            log.exception("subscriber raised, state dropped")
+            self._loop.call_soon_threadsafe(self._queue.put_nowait, change)
+        except RuntimeError:  # loop closed: nobody is listening any more
+            pass
+
+    async def _consume(self) -> None:
+        while True:
+            change = await self._queue.get()
+            try:
+                result = self._callback(change)
+                if inspect.isawaitable(result):
+                    await result
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # a broken subscriber must not kill the consumer
+                log.exception("subscriber raised, change dropped")
 
 
-class ThermostatBackend(abc.ABC):
-    """Backend agnostic view of the thermostats.
-
-    Subclasses implement the transport specific part and must not add public
-    methods: call sites are supposed to compile against this class only.
-    """
+class BackendBase(abc.ABC):
+    """Shared cache/revision/subscription machinery for the adapters."""
 
     #: value of ``THERMOSTAT_BACKEND`` that selects this adapter
     backend_name: str = "unknown"
+    #: mutation methods this transport/firmware combination can carry
+    capabilities: frozenset[str] = frozenset()
 
-    def __init__(self, device_ids: Iterable[str] | None = None) -> None:
-        self._device_ids: tuple[str, ...] = tuple(device_ids or ())
+    def __init__(self, device_ids: Sequence[str]) -> None:
+        self._device_ids: tuple[str, ...] = tuple(device_ids)
+        self._cache: dict[str, ThermostatState] = {}
         self._subscriptions: list[Subscription] = []
+        self._lock = threading.RLock()
         self._sub_lock = threading.Lock()
-        self._opened = False
-        self._closed = False
+        self._started = False
+        self._stopped = False
 
     # -- lifecycle ------------------------------------------------------
-    def open(self) -> None:
-        if self._closed:
-            raise RuntimeError(f"{type(self).__name__} is closed")
-        self._opened = True
+    @abc.abstractmethod
+    async def start(self) -> None:
+        """Bring the transport up; idempotent."""
 
-    def close(self) -> None:
-        with self._sub_lock:
-            subscriptions = list(self._subscriptions)
-            self._subscriptions.clear()
-        for subscription in subscriptions:
-            subscription.close()
-        self._closed = True
-        self._opened = False
+    @abc.abstractmethod
+    async def stop(self) -> None:
+        """Release every resource; idempotent, never raises."""
 
-    @property
-    def is_open(self) -> bool:
-        return self._opened and not self._closed
-
-    def __enter__(self) -> "ThermostatBackend":
-        self.open()
+    async def __aenter__(self) -> "BackendBase":
+        await self.start()
         return self
 
-    def __exit__(self, *exc_info: object) -> None:
-        self.close()
+    async def __aexit__(self, *exc_info: object) -> None:
+        await self.stop()
 
     # -- queries --------------------------------------------------------
     @abc.abstractmethod
-    def list_devices(self) -> Sequence[DeviceInfo]:
-        """Configured thermostats with their current reachability."""
+    async def list_devices(self) -> Sequence[DeviceInfo]:
+        """Inventory entries; a device that never answered is still listed."""
 
-    @abc.abstractmethod
-    def get_state(self, device_id: str) -> ThermostatState:
-        """Last known snapshot; ``available=False`` when the device is offline."""
+    async def get_state(self, device_id: str) -> ThermostatState:
+        """Last known snapshot, no I/O (design 6.3.1)."""
+        self._require_device(device_id)
+        with self._lock:
+            state = self._cache.get(device_id)
+        if state is None:
+            return ThermostatState(
+                device_id=device_id,
+                source=self.backend_name,
+                available=False,
+                last_seen=utcnow(),
+            )
+        return state
+
+    async def refresh(self, device_id: str) -> ThermostatState:
+        """Default: the transport cannot pull, so a cache read is the answer."""
+        return await self.get_state(device_id)
 
     # -- commands -------------------------------------------------------
     @abc.abstractmethod
-    def set_setpoint(self, device_id: str, value: float) -> ThermostatState:
-        """Set the target temperature in degC (rounded to 0.1, clamped)."""
+    async def set_setpoint(self, device_id: str, celsius: float) -> CommandResult: ...
 
     @abc.abstractmethod
-    def set_mode(self, device_id: str, mode: Mode | str) -> ThermostatState:
-        """Switch the heating mode."""
+    async def set_mode(self, device_id: str, mode: Mode) -> CommandResult: ...
+
+    async def set_hysteresis(self, device_id: str, celsius: float) -> CommandResult:
+        raise self._unsupported("set_hysteresis")
+
+    async def set_calibration(
+        self, device_id: str, *, factor: int | None = None, offset: float | None = None
+    ) -> CommandResult:
+        raise self._unsupported("set_calibration")
+
+    async def set_name(self, device_id: str, name: str) -> CommandResult:
+        raise self._unsupported("set_name")
+
+    async def set_outside_temperature(self, device_id: str, celsius: float | None) -> CommandResult:
+        raise self._unsupported("set_outside_temperature")
+
+    async def request_restart(self, device_id: str) -> CommandResult:
+        raise self._unsupported("request_restart")
+
+    async def request_firmware_update(self, device_id: str) -> CommandResult:
+        raise self._unsupported("request_firmware_update")
+
+    def _unsupported(self, method: str):
+        from .errors import UnsupportedCommand
+
+        return UnsupportedCommand(
+            f"{self.backend_name} backend cannot {method}: this transport/firmware "
+            f"combination has no equivalent (capabilities: {sorted(self.capabilities)})"
+        )
 
     # -- change notifications -------------------------------------------
     def subscribe(self, callback: StateCallback) -> Subscription:
-        subscription = Subscription(self, callback)
+        loop = asyncio.get_running_loop()
+        subscription = Subscription(self, callback, loop)
         with self._sub_lock:
-            if self._closed:
-                raise RuntimeError(f"{type(self).__name__} is closed")
             self._subscriptions.append(subscription)
         return subscription
 
-    # -- hooks used by Subscription -------------------------------------
     def _subscription_started(self, subscription: Subscription) -> None:
-        """Called when a subscriber starts; adapters push the current cache."""
+        """Replay the cache so a late subscriber sees the known devices."""
+        with self._lock:
+            states = list(self._cache.values())
+        for state in states:
+            subscription._deliver(StateChange(previous=None, current=state, changed=frozenset(), kind="initial"))
 
     def _subscription_closed(self, subscription: Subscription) -> None:
         with self._sub_lock:
             if subscription in self._subscriptions:
                 self._subscriptions.remove(subscription)
 
-    # -- helpers for subclasses -----------------------------------------
+    # -- helpers for the adapters ---------------------------------------
     def _known_device_ids(self) -> tuple[str, ...]:
         return self._device_ids
 
     def _require_device(self, device_id: str) -> str:
         if self._device_ids and device_id not in self._device_ids:
-            raise UnknownDeviceError(f"unknown thermostat: {device_id}", device_id=device_id)
+            raise UnknownDevice(f"unknown thermostat {device_id!r}", device_id=device_id)
         return device_id
 
-    def _require_open(self) -> None:
-        """A command needs a live backend; a query may still answer from the cache."""
-        if self._closed or not self._opened:
-            raise DeviceUnreachableError("thermostat backend is not open, command not sent")
+    def _require_online(self, device_id: str) -> ThermostatState:
+        state = self._cache.get(device_id)
+        if state is None or not state.available:
+            raise DeviceOffline(
+                f"thermostat {device_id} is offline, command refused (never queued)",
+                device_id=device_id,
+            )
+        return state
 
-    def _publish_state(self, state: ThermostatState) -> None:
-        with self._sub_lock:
-            subscriptions = [s for s in self._subscriptions if s.active]
-        for subscription in subscriptions:
-            subscription._deliver(state)
+    def _validate_setpoint(self, celsius: object) -> tuple[float, tuple[str, ...]]:
+        """Clamp + validate per design 6.3.3; returns (value, clamped_fields)."""
+        if isinstance(celsius, bool) or not isinstance(celsius, (int, float)):
+            raise InvalidArgument(f"setpoint must be a number in degC, got {celsius!r}")
+        try:
+            value, clamped = clamp_setpoint(float(celsius))
+        except ValueError as exc:
+            raise InvalidArgument(str(exc)) from exc
+        return value, (("target_c",) if clamped else ())
+
+    @staticmethod
+    def _validate_mode(mode: object) -> Mode:
+        try:
+            return Mode.parse(mode)
+        except ValueError as exc:
+            raise InvalidArgument(str(exc)) from exc
+
+    def _store(self, state: ThermostatState) -> ThermostatState:
+        """Put a fresh snapshot into the cache and notify subscribers."""
+        with self._lock:
+            previous = self._cache.get(state.device_id)
+            revision = (previous.revision if previous else 0) + 1
+            stored = state.with_updates(revision=revision, last_seen=state.last_seen or utcnow())
+            self._cache[state.device_id] = stored
+        change = StateChange(
+            previous=previous,
+            current=stored,
+            changed=changed_fields(previous, stored),
+            kind=state_kind(previous, stored),
+        )
+        if change.kind == "initial" or change.changed or change.kind in ("online", "offline", "reboot"):
+            with self._sub_lock:
+                subscriptions = list(self._subscriptions)
+            for subscription in subscriptions:
+                subscription._deliver(change)
+        return stored
+
+    def _mark_offline(self, device_id: str) -> ThermostatState:
+        """Availability transition to offline, keeping the last known values."""
+        with self._lock:
+            state = self._cache.get(device_id)
+        if state is None:
+            state = ThermostatState(device_id=device_id, source=self.backend_name, available=False)
+        elif not state.available:
+            return state
+        else:
+            state = state.with_updates(available=False)
+        return self._store(state)
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"<{type(self).__name__} backend={self.backend_name!r} devices={list(self._device_ids)!r}>"
-
-
-def normalize_mode(mode: Mode | str) -> Mode:
-    """Accept a Mode or its wire string, reject anything else with a clear error."""
-    try:
-        return Mode.parse(mode)
-    except ValueError as exc:
-        raise ValueError(f"mode must be 'heat' or 'off', got {mode!r}") from exc
-
-
-def normalize_setpoint(value: float) -> float:
-    """Interface level validation, identical for both adapters."""
-    try:
-        return clamp_setpoint(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"setpoint must be a number, got {value!r}") from exc

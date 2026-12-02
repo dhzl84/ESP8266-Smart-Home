@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "esp8266-thermostat-host"
-version = "0.1.0"
+version = "0.2.0"
 description = "Backend agnostic host access to the ESP8266 smart home thermostats (MQTT or native HTTP)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -13,7 +13,8 @@ dependencies = []
 
 [project.optional-dependencies]
 mqtt = ["paho-mqtt>=2.0"]
-test = ["pytest>=8.0"]
+yaml = ["PyYAML>=6.0"]
+test = ["pytest>=8.0", "pytest-asyncio>=0.23"]
 
 [tool.setuptools]
 packages = ["thermostat"]
@@ -21,7 +22,7 @@ packages = ["thermostat"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
-filterwarnings = ["error::DeprecationWarning:thermostat.*"]
+asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 120

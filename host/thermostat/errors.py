@@ -1,39 +1,74 @@
 #  Copyright (c) 2026 dhzl84
 #  Distributed under the terms of the MIT license, see LICENSE in the repository root.
-"""Typed errors of the thermostat backends.
+"""Exceptions of the thermostat interface - section 6.4 of the design.
 
-Every failure a caller can observe is one of these; no adapter lets a socket
-error, a JSON error or a KeyError escape. That is what makes the two backends
-interchangeable: the caller handles ``ThermostatError``, not ``ConnectionReset``
-for one backend and ``OSError`` for the other.
+Callers catch :class:`ThermostatError`; no adapter lets an ``OSError``, a
+``json`` error, a paho return code or an HTTP status escape as anything else.
 """
 
 from __future__ import annotations
 
+from typing import Any
+
 
 class ThermostatError(Exception):
-    """Base class of every backend error."""
+    """Base class; carries the device id when one is known."""
 
-    def __init__(self, message: str, *, device_id: str | None = None) -> None:
+    def __init__(self, message: str, *, device_id: str | None = None, **details: Any) -> None:
         super().__init__(message)
         self.device_id = device_id
+        self.details = details
+
+    def __str__(self) -> str:
+        if self.device_id:
+            return f"[{self.device_id}] {super().__str__()}"
+        return super().__str__()
 
 
-class UnknownDeviceError(ThermostatError):
-    """The device id is not configured / not known to this backend."""
+class DeviceUnreachable(ThermostatError):
+    """Connect refused or reset after the transport's retries."""
 
 
-class DeviceUnreachableError(ThermostatError):
-    """The transport could not deliver the command - the device is offline."""
+class DeviceOffline(ThermostatError):
+    """Device is known to be unavailable; the command is refused, never queued."""
 
 
-class ThermostatTimeoutError(DeviceUnreachableError):
-    """The device did not answer inside the configured timeout."""
+class CommandTimeout(ThermostatError):
+    """The transport accepted the command but the resulting state was not observed."""
+
+
+class AuthRejected(ThermostatError):
+    """401/403 - a configuration error, never retried."""
+
+
+class RateLimited(ThermostatError):
+    """429 with a retry hint."""
+
+    def __init__(self, message: str, *, retry_after: float | None = None, **kwargs: Any) -> None:
+        super().__init__(message, **kwargs)
+        self.retry_after = retry_after
 
 
 class ProtocolError(ThermostatError):
-    """The device answered, but the payload could not be understood."""
+    """Malformed JSON, truncated body, unexpected HTTP status."""
 
 
-class CommandRejectedError(ThermostatError):
-    """The device or the transport refused the command."""
+class InvalidArgument(ThermostatError):
+    """Caller bug: wrong type, wrong enum, non-finite number."""
+
+
+class UnknownDevice(ThermostatError):
+    """The device id is not in the inventory."""
+
+
+class DeviceError(ThermostatError):
+    """The device refused a command (4xx/5xx with a code, or no convergence)."""
+
+
+class UnsupportedCommand(ThermostatError):
+    """This transport/firmware combination cannot carry the command.
+
+    Example: the native firmware has no hysteresis or outside-temperature
+    endpoint yet (design section 5.6 is a firmware addition), while the MQTT
+    topic exists today. The interface allows the call; the adapter says why.
+    """

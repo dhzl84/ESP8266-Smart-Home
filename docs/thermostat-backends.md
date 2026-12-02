@@ -1,142 +1,206 @@
 # Thermostat backends: one interface, MQTT or native HTTP
 
-The thermostats are ESP8266 devices that today are reached through an MQTT
+The thermostats are ESP8266 devices. Today they are reached through an MQTT
 broker (Home Assistant discovery, retained state, command topics). A native
-integration talks to the device's own HTTP server instead, without a broker.
-Both live behind **one interface** in `host/thermostat/`, so the application
-code does not know which one is in use: `THERMOSTAT_BACKEND` picks it.
+integration talks to the device's own HTTP server instead, with no broker.
+Both live behind **one interface** in `host/thermostat/` - section 6 of
+[`thermostat-native-design.md`](thermostat-native-design.md) - and
+`THERMOSTAT_BACKEND` decides which one runs.
 
 ```
-                 ┌──────────────────────────────────────┐
-   call sites    │  thermostat.ThermostatBackend       │  interface
-  (CLI, HA        │  get_state / set_setpoint /          │
-   bridge, ...)   │  set_mode / list_devices / subscribe │
-                 └───────────────┬──────────────────────┘
-                                 │ create_backend()  ← THERMOSTAT_BACKEND
-                ┌────────────────┴─────────────────┐
-        ┌───────▼────────┐               ┌────────▼─────────┐
-        │ MQTT adapter   │               │ native adapter   │
-        │ paho-mqtt      │               │ HTTP /api/state  │
-        │ retained topics│               │ POST / (form)    │
-        └───────┬────────┘               └────────┬─────────┘
-        ┌───────▼────────┐               ┌────────▼─────────┐
-        │ broker         │               │ ESP8266 WebServer│
-        └────────────────┘               └──────────────────┘
+                    ┌───────────────────────────────────────────┐
+  call sites        │  thermostat.ThermostatBackend (protocol)  │
+  (CLI, HA bridge,  │  start/stop, list_devices, get_state,     │
+   service)         │  refresh, set_*, subscribe                │
+                    └──────────────────┬────────────────────────┘
+                                       │ build_backend() ← THERMOSTAT_BACKEND
+                    ┌──────────────────┴───────────────────┐
+           ┌────────▼─────────┐                 ┌──────────▼──────────┐
+           │ MqttThermostat   │                 │ NativeThermostat    │
+           │ Backend          │                 │ Backend             │
+           │ paho-mqtt        │                 │ native/thermostat_  │
+           │ retained topics  │                 │ native (HTTP client)│
+           └────────┬─────────┘                 └──────────┬──────────┘
+           ┌────────▼─────────┐                 ┌──────────▼──────────┐
+           │ broker           │                 │ ESP8266 WebServer   │
+           └──────────────────┘                 └─────────────────────┘
 ```
 
 ## The interface
 
-`thermostat/backend.py`, implemented by both adapters:
+`thermostat/backend.py`, implemented by both adapters (async, per design 6.2):
 
-| Method | Promise |
+| Call | Promise |
 | --- | --- |
-| `open()` / `close()` | bring the transport up/down, idempotent |
-| `list_devices()` | configured thermostats with their reachability |
-| `get_state(device_id)` | last known snapshot, `available=False` when offline |
-| `set_setpoint(device_id, degC)` | rounded to 0.1, clamped to 15.0..25.0 |
-| `set_mode(device_id, "heat"\|"off")` | switch the heating |
-| `subscribe(callback)` | `ThermostatState` on every change, returns a `Subscription` |
+| `await start()` / `await stop()` | bring the transport up/down, idempotent |
+| `await list_devices()` | inventory with `backend`, `host`, `capabilities` |
+| `await get_state(id)` | last known snapshot, **no I/O**; `available=False` when offline |
+| `await refresh(id)` | go and look now (MQTT: cache read, it cannot pull) |
+| `await set_setpoint(id, degC)` | clamps 15.0..25.0, reports `clamped_fields` |
+| `await set_mode(id, heat\|off)` | `InvalidArgument` for anything else |
+| `await set_hysteresis(id, degC)` | tenths on the wire; `UnsupportedCommand` where the firmware has no endpoint |
+| `await set_calibration(id, factor=, offset=)` | `UnsupportedCommand` on native (see below) |
+| `await set_name(id, name)` | `deferred=True` (the device may restart) |
+| `await set_outside_temperature(id, degC)` | global MQTT topic; `UnsupportedCommand` on native |
+| `await request_restart(id)` / `await request_firmware_update(id)` | `deferred=True` |
+| `subscribe(callback)` | `StateChange` (`initial`/`update`/`online`/`offline`/`reboot`), ordered, awaited |
 
-`ThermostatState` carries `available`, `mode`, `heating`, `current_temp`,
-`target_temp`, `humidity`, `sensor_ok` plus optional `name`/`ip`/`firmware`.
-An unreadable value is `None`, never 0 and never the firmware's
-`THERMOSTAT_SENSOR_INIT_VALUE`.
+`ThermostatState` carries `name`, `mode`, `relay`, `target_c`, `current_c`,
+`humidity_pct`, `hysteresis_c`, `sensor`, `calibration`, `outside_c`, `firmware`,
+`ip`, `rssi`, `uptime_s`, `revision`, `storage`, `source`, `available`,
+`last_seen`, `updated_at`. An unreadable value is `None` - never 0, never the
+firmware's `THERMOSTAT_SENSOR_INIT_VALUE`.
 
-Every failure is a `ThermostatError` subclass: `UnknownDeviceError`,
-`DeviceUnreachableError` (with `ThermostatTimeoutError`),
-`CommandRejectedError`, `ProtocolError`.
+`CommandResult` returns `accepted`, the observed `state`, `requested`,
+`latency_ms`, `clamped_fields` and `deferred`. `accepted=True` only when the
+resulting state was actually observed (design 6.3.6).
 
-Deliberate decisions, valid for both adapters:
+Errors (`thermostat/errors.py`, design 6.4): `DeviceUnreachable`,
+`DeviceOffline`, `CommandTimeout`, `AuthRejected`, `RateLimited`,
+`ProtocolError`, `InvalidArgument`, `UnknownDevice`, `DeviceError` and
+`UnsupportedCommand`, all under `ThermostatError`. No socket, JSON or HTTP error
+escapes as anything else.
 
-* **A command for a device that is known to be offline is refused** with
-  `DeviceUnreachableError` instead of being published into the void. On the
-  MQTT path that is a host-side guard only: the device keeps working exactly as
-  before, the adapter simply does not send a message nobody will receive.
-* **`get_state()` never raises for an offline device** - an offline thermostat
-  is a state, not an error. A device that answers with garbage raises
-  `ProtocolError`; a subscriber callback is never handed an exception at all.
-* **Values are quantized to 0.1 degC**, the device resolution. The firmware
-  stores `int16` scaled by 10 and prints one decimal, so a native reply with
-  more decimals is rounded to keep both backends reporting equal numbers.
+Rules that hold for both adapters:
+
+* **`get_state` never does I/O** and never raises for an offline device; a
+  command to a device that is known to be offline raises `DeviceOffline` and is
+  not queued.
+* **Out-of-range setpoints are clamped, not rejected** - firmware parity. The
+  clamp is reported in `CommandResult.clamped_fields`.
+* **`accepted=True` means observed**: MQTT waits for the state message that
+  reflects the command (`CommandTimeout` after `confirm_timeout`), native reads
+  the state back through their client's verified command path.
+* **Values are the device resolution** (0.1 degC), so both backends report the
+  same numbers for the same device.
+
+### Capabilities differ, and they say so
+
+The interface allows every operation; a transport/firmware combination that
+cannot carry one raises `UnsupportedCommand` rather than pretending:
+
+| Capability | MQTT | native |
+| --- | --- | --- |
+| `set_setpoint`, `set_mode`, `request_restart` | yes | yes |
+| `set_hysteresis`, `set_calibration`, `set_name`, `set_outside_temperature`, `request_firmware_update` | yes (topics exist today) | **no** - the firmware has no HTTP endpoint yet (design 5.6 `/api/v1/*`, a firmware addition) |
+
+`DeviceInfo.capabilities` and `backend.capabilities` expose the same list, so a
+call site can check before offering a button.
 
 ## Configuration switch
 
-Only `thermostat/config.py` reads the environment:
+Design 7.1. `thermostat/config.py` is the only place that reads configuration:
+environment > `THERMOSTAT_CONFIG` file > default `mqtt`. An unknown value fails
+at start-up instead of falling back silently.
 
 ```
-THERMOSTAT_BACKEND=mqtt|native        default mqtt (today's behaviour)
+THERMOSTAT_BACKEND=mqtt|native|both      default mqtt (today's behaviour)
+THERMOSTAT_CONFIG=/etc/thermostat/config.yaml
 THERMOSTAT_DEVICES='[{"id":"5ccf7f1a2b3c","name":"Living room",
-                      "host":"10.0.0.51","port":80,"token":"..."}]'
+                      "host":"10.0.0.51","port":80,"backend":"native"}]'
 THERMOSTAT_MQTT_HOST / _PORT / _USERNAME / _PASSWORD / _PREFIX / _QOS / _KEEPALIVE
-THERMOSTAT_HTTP_TIMEOUT=5             native request timeout, seconds
-THERMOSTAT_POLL_INTERVAL=10           native poll interval, seconds (0 = off)
-THERMOSTAT_MAX_STATE_AGE=0            seconds a cached snapshot is reused
+THERMOSTAT_HTTP_TIMEOUT=3                native request timeout, s
+THERMOSTAT_POLL_INTERVAL=10              native poll interval, s (0 = no poller)
+THERMOSTAT_OFFLINE_AFTER=30              s without a successful poll => offline
 ```
 
-`create_backend()` returns the adapter the variable names; `get_backend()` is
-the process wide instance; `reset_backend()` closes and forgets it. There is no
-other difference between the two modes - no import change, no call site change.
+```yaml
+# THERMOSTAT_CONFIG, YAML (needs the 'yaml' extra) or JSON
+thermostat:
+  backend: native            # native | mqtt | both
+  poll_interval_s: 10
+  offline_after_s: 30
+  mqtt:
+    host: 10.0.0.10
+    port: 1883
+  devices:
+    - id: 4a1f2c
+      host: 10.0.0.52
+      backend: mqtt          # per-device override for a staged rollout
+```
+
+`both` runs the MQTT backend as the writer and the native backend in **shadow**
+mode: it polls, caches, logs `state_divergence` and never writes, so a
+misconfigured token cannot fight the broker for the relay. A per-device
+`backend:` override routes that device alone - that is the cutover in design
+7.3 (M2).
+
+Factory: `build_backend(settings)` resolves the name in a registry
+(`mqtt` → `MqttThermostatBackend`, `native` → `NativeThermostatBackend`, more
+transports are new entries). `get_backend()` is the process wide instance;
+`reset_backend()` forgets it.
 
 ## What each adapter speaks
 
-**MQTT** (`mqtt_backend.py`) - unchanged firmware contract, all retained, QoS 1:
+**MQTT** (`mqtt_backend.py`) - unchanged firmware contract, retained, QoS 1:
 
-| Topic (per device, node id = ESP chip id) | Direction | Payload |
+| Topic (node id = ESP chip id) | Direction | Payload |
 | --- | --- | --- |
 | `homeassistant/climate/<id>/thermostat/state` | device → host | firmware JSON, values as strings |
 | `homeassistant/climate/<id>/thermostat/availability` | device → host | `online` / `offline` (last will) |
-| `homeassistant/climate/<id>/thermostat/targetTempCmd` | host → device | decimal string, e.g. `21.5` |
-| `homeassistant/climate/<id>/thermostat/thermostatModeCmd` | host → device | `heat` / `off` |
+| `.../targetTempCmd` | host → device | `21.5` |
+| `.../thermostatModeCmd` | host → device | `heat` / `off` |
+| `.../changeHysteresis` | host → device | integer tenths |
+| `.../changeSensorCalib` | host → device | `<offset tenths>;<factor %>` |
+| `.../changeName` | host → device | name (device may restart) |
+| `.../systemRestartRequest`, `.../updateFirmware` | host → device | `PRESS` |
+| `homeassistant/outsideTemperature` | host → device | decimal string |
 
-**Native** (`native_backend.py`) - the endpoints the device already serves for
-its own web page:
+**Native** (`native_backend.py`) - the endpoints the device already serves:
 
 | Request | Purpose |
 | --- | --- |
 | `GET /api/state` | `{"target":21.5,"current":21.0,"humidity":48.2,"heat":1,"relay":0,"sensor":0,...}` |
-| `POST /` form `TargetStep=<n>` | step the setpoint by `n` * 0.1 degC (firmware limit ±50) |
+| `POST /` form `TargetStep=<n>` | step the setpoint by `n` tenths (firmware limit ±50) |
 | `POST /` form `ThermostatMode=1\|0` | heat / off |
+| `GET /restart` | reboot |
 
-Known limitation: the firmware has **no absolute setpoint endpoint**. The
-native adapter reads the current setpoint, sends the delta as `TargetStep`
-(split into ±50 chunks), then re-reads to verify. That costs two extra requests
-per setpoint change; the MQTT path publishes the absolute value in one message.
-If the design later adds a `cmd:target_temperature=...` handler on the device,
-only `NativeThermostatBackend.set_setpoint()` changes.
+The native adapter delegates to `native/thermostat_native` (the client from the
+parallel task): `EspHttpThermostat` for the wire, `ThermostatClient` for
+verified absolute setpoints, `StatePoller` for freshness with backoff. Mapping
+`thermostat_native` exceptions onto the interface's typed errors is the only
+glue. A different client plugs in through `NativeThermostatBackend(...,
+client_factory=...)` or `build_backend(..., native_client_factory=...)`.
 
-Using the native transport client from the parallel implementation task: the
-adapter depends on the `NativeTransport` protocol (`read_state()` /
-`send_command()`), so a different client is injected as
-`NativeThermostatBackend(devices, transport=...)` or
-`create_backend(..., native_transport=...)`. No adapter change is needed.
+Known limitation: the firmware has **no absolute setpoint endpoint**. The native
+client converges on an absolute value with verified `TargetStep` chunks (extra
+round trips); MQTT publishes the absolute value in one message. When the design's
+`/api/v1/setpoint` lands, only `set_setpoint` in the native adapter changes.
 
 ## Tests
 
 ```
-cd host
-python -m pytest            # 84 tests, no broker, no device, no network
+cd host && python -m pytest           # 105 tests
+cd native && python -m pytest         # 88 tests (the client's own suite)
 ```
 
 * `tests/test_contract.py` - the interface suite, parametrised over `mqtt` and
-  `native`; every test runs twice. It also asserts that both adapters expose
-  exactly the interface (no transport specific public methods) and that both
-  observe the same device model identically.
+  `native`: every test runs twice. Also asserts that neither adapter exposes a
+  transport specific public method.
 * `tests/test_mqtt_parity.py` - freezes the wire format: topics, retained/QoS
-  flags, command payloads and the exact `buildStateJSON()` template.
-* `tests/test_native_http.py` - failure modes over a real local HTTP server:
-  timeout, connection drop, garbage payload, rejected token, step splitting.
-* `tests/test_factory.py` - the config switch itself: unset ⇒ MQTT, `native` ⇒
-  native adapter, invalid values rejected, device list parsing.
+  flags, command payloads, the exact `buildStateJSON()` template, `PRESS`
+  commands, confirmation timeout.
+* `tests/test_native.py` - the client against `native/tests/mock_device.py` on a
+  real socket: timeout, reset, garbage, 401, dead port, device gaps.
+* `tests/test_factory.py` - the switch itself: `mqtt`/`native`/`both`, per-device
+  override, config file precedence, invalid values, device parsing.
+* `tests/test_cli.py` - the reference call site end to end through
+  `THERMOSTAT_BACKEND=native`.
+
+No broker, no device and no network are needed: the MQTT adapter is driven by an
+in-process broker (`tests/fakes.py`), the native adapter by the mock device.
 
 ## Migration and rollback (short version)
 
-1. Set `THERMOSTAT_BACKEND=mqtt` (or leave it unset) - nothing changes, this is
-   the default.
-2. To try native: put `host`/`port` into `THERMOSTAT_DEVICES`, set
-   `THERMOSTAT_BACKEND=native`, restart the host process.
-3. Rollback: set `THERMOSTAT_BACKEND=mqtt` again and restart. No device
-   provisioning, no broker state and no code change is involved - the MQTT path
-   was never touched.
+1. Leave `THERMOSTAT_BACKEND` unset (or `mqtt`): nothing changes, this is the
+   default and the only path Home Assistant uses today.
+2. Shadow: `THERMOSTAT_BACKEND=both`, add `host`/`port` to the inventory - native
+   polls and logs divergence, MQTT keeps writing.
+3. Cut over one device: `backend: native` on that inventory entry (M2), then
+   `THERMOSTAT_BACKEND=native` (M3).
+4. Rollback: `THERMOSTAT_BACKEND=mqtt` and restart. The devices still publish;
+   no reflash, no provisioning, no code change.
 
-The full end-to-end verification and the operator-facing migration document are
-tracked in the follow-up task (`docs/thermostat-native-migration.md`).
+The operator-facing checklist, the end-to-end run against a real device and the
+entity-id compatibility test are in the follow-up task
+(`docs/thermostat-native-migration.md`).

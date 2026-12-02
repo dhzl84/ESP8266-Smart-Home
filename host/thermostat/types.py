@@ -1,129 +1,209 @@
 #  Copyright (c) 2026 dhzl84
 #  Distributed under the terms of the MIT license, see LICENSE in the repository root.
-"""Backend agnostic value objects shared by every thermostat backend.
+"""Types of the backend agnostic thermostat interface.
 
-The numbers and enums mirror the firmware (src/c_thermostat.h, src/helpers.cpp):
+Mirrors section 6.1 of `docs/thermostat-native-design.md`. Both adapters produce
+these objects and nothing else: no wire strings, no topic names, no JSON keys
+escape into the application.
 
-* the setpoint is stored and reported with one decimal, i.e. scaled by 10 ppm
-  of a degree (365 -> "36.5"),
-* the firmware clamps the setpoint to MINIMUM_TARGET_TEMP..MAXIMUM_TARGET_TEMP
-  (150..250 scaled by 10, i.e. 15.0..25.0 degC),
-* only two modes exist, "heat" and "off",
-* an unreadable value is "None" on the wire and ``None`` in Python.
-
-Keep this module dependency free: both adapters and their fakes import it.
+Fields the current firmware cannot report yet (``revision``, ``uptime_s``,
+``storage``, ``outside_c`` and a per-device ``rssi`` on the MQTT path) are
+carried with their documented default so the type is stable when the
+``/api/v1/*`` firmware lands - see design sections 5.4 and 5.12.
 """
 
 from __future__ import annotations
 
-import time
+import dataclasses
+import math
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Mapping
 
-#: Firmware limits, src/c_thermostat.h. A command outside this range is clamped
-#: by the firmware, so the adapters clamp as well and both backends agree.
+#: Firmware limits, src/c_thermostat.h (150..250 tenths of a degree).
 TARGET_TEMP_MIN = 15.0
 TARGET_TEMP_MAX = 25.0
 
-#: The firmware reports and accepts the setpoint with one decimal only.
+#: The firmware resolves 0.1 degC (int16 scaled by 10).
 TARGET_TEMP_STEP = 0.1
+
+#: Default hysteresis of a device that cannot report one, src/config.h.
+DEFAULT_HYSTERESIS = 0.5
+
+
+def utcnow() -> datetime:
+    """Timezone aware UTC timestamp; the interface never hands out naive times."""
+    return datetime.now(timezone.utc)
 
 
 class Mode(str, Enum):
-    """Thermostat mode, the two values the firmware knows."""
+    """Thermostat mode - the firmware has exactly two."""
 
     HEAT = "heat"
     OFF = "off"
 
     @classmethod
     def parse(cls, value: object) -> "Mode":
-        """Map a wire value to a mode, raising ValueError on anything else."""
+        """Accept the enum, the wire strings and the booleans callers use."""
         if isinstance(value, Mode):
             return value
         if isinstance(value, bool):
+            return cls.HEAT if value else cls.OFF
+        if isinstance(value, int) and value in (0, 1):
             return cls.HEAT if value else cls.OFF
         if isinstance(value, str):
             text = value.strip().lower()
             if text in ("heat", "on", "1", "true"):
                 return cls.HEAT
-            if text in ("off", "0", "false", "idle"):
+            if text in ("off", "idle", "0", "false"):
                 return cls.OFF
-        if isinstance(value, int) and value in (0, 1):
-            return cls.HEAT if value else cls.OFF
-        raise ValueError(f"unknown thermostat mode: {value!r}")
+        raise ValueError(f"unknown thermostat mode {value!r} (expected heat/off)")
 
     @property
     def is_on(self) -> bool:
         return self is Mode.HEAT
 
-
-@dataclass(frozen=True)
-class DeviceInfo:
-    """Identity and reachability of one thermostat.
-
-    ``device_id`` is the firmware's node id: the ESP chip id in hex, the same
-    string the firmware uses as MQTT node id and in the ``dev`` field of its
-    state payload.
-    """
-
-    device_id: str
-    name: str
-    available: bool = False
-    model: str = "ESP8266 Thermostat"
-    address: str | None = None
-    firmware: str | None = None
+    @property
+    def wire(self) -> str:
+        """The value of the firmware's ``ThermostatMode`` form argument."""
+        return "1" if self is Mode.HEAT else "0"
 
 
-@dataclass(frozen=True)
+class RelayState(str, Enum):
+    """What the relay does right now (the hysteresis result), not the mode."""
+
+    HEATING = "heating"
+    OFF = "off"
+
+    @classmethod
+    def parse(cls, value: object) -> "RelayState":
+        if isinstance(value, RelayState):
+            return value
+        if isinstance(value, bool):
+            return cls.HEATING if value else cls.OFF
+        if isinstance(value, str):
+            return cls.HEATING if value.strip().lower() in ("heating", "1", "true", "on") else cls.OFF
+        return cls.HEATING if value == 1 else cls.OFF
+
+
+class SensorStatus(str, Enum):
+    OK = "ok"
+    ERROR = "error"
+
+    @classmethod
+    def parse(cls, value: object) -> "SensorStatus":
+        if isinstance(value, SensorStatus):
+            return value
+        text = str(value).strip().lower()
+        return cls.ERROR if text in ("error", "1", "true", "failed") else cls.OK
+
+
+@dataclass(frozen=True, slots=True)
+class Calibration:
+    """Temperature sensor calibration: linearity factor in %, offset in degC."""
+
+    factor: int = 100
+    offset: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
 class ThermostatState:
-    """One immutable snapshot of a thermostat.
-
-    ``available`` is the transport independent liveness flag: MQTT takes it from
-    the retained availability topic (last will), native from the last HTTP poll.
-    A value the device could not measure is ``None``, never 0 and never a
-    sentinel, so business logic does not have to know THERMOSTAT_SENSOR_INIT_VALUE.
-    """
+    """One immutable snapshot of a thermostat."""
 
     device_id: str
-    available: bool = False
+    name: str = ""
     mode: Mode = Mode.OFF
-    heating: bool = False
-    current_temp: float | None = None
-    target_temp: float | None = None
-    humidity: float | None = None
-    sensor_ok: bool = True
-    hysteresis: float | None = None
-    name: str | None = None
-    ip: str | None = None
-    firmware: str | None = None
-    backend: str = ""
-    updated_at: float = field(default_factory=time.time)
-    raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    relay: RelayState = RelayState.OFF
+    target_c: float = TARGET_TEMP_MIN
+    current_c: float | None = None
+    humidity_pct: float | None = None
+    hysteresis_c: float = DEFAULT_HYSTERESIS
+    sensor: SensorStatus = SensorStatus.OK
+    calibration: Calibration = field(default_factory=Calibration)
+    outside_c: float | None = None
+    firmware: str = ""
+    ip: str = ""
+    rssi: int | None = None
+    uptime_s: int = 0
+    revision: int = 0
+    storage: str = "ok"
+    source: str = "mqtt"
+    available: bool = False
+    last_seen: datetime = field(default_factory=utcnow)
+    updated_at: datetime = field(default_factory=utcnow)
 
     def with_updates(self, **changes: Any) -> "ThermostatState":
-        import dataclasses
+        return dataclasses.replace(self, updated_at=utcnow(), **changes)
 
-        return dataclasses.replace(self, updated_at=time.time(), **changes)
+    @property
+    def heating(self) -> bool:
+        """Convenience: the relay is closed and the mode allows heating."""
+        return self.relay is RelayState.HEATING and self.mode is Mode.HEAT
 
 
-def clamp_setpoint(value: float) -> float:
-    """Clamp a setpoint to the firmware range and round it to its 0.1 step.
+@dataclass(frozen=True, slots=True)
+class DeviceInfo:
+    """Inventory entry: identity and capabilities, not live values."""
 
-    The firmware does exactly this in C_THERMOSTAT::setTargetTemperature(), so
-    an out of range command is not an error, it is a clamped command - both
-    adapters must behave the same here.
+    device_id: str
+    name: str = ""
+    host: str = ""
+    firmware: str = ""
+    backend: str = ""
+    capabilities: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class CommandResult:
+    """Outcome of a mutation.
+
+    ``accepted`` is only True when the resulting state was observed, never
+    because a transport accepted the bytes (design section 6.3.6).
+    """
+
+    accepted: bool
+    state: ThermostatState | None = None
+    requested: Mapping[str, object] = field(default_factory=dict)
+    latency_ms: int = 0
+    clamped_fields: tuple[str, ...] = ()
+    deferred: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class StateChange:
+    """What ``subscribe()`` delivers."""
+
+    previous: ThermostatState | None
+    current: ThermostatState
+    changed: frozenset[str] = frozenset()
+    kind: str = "update"  # "initial" | "update" | "online" | "offline" | "reboot"
+
+
+def clamp_setpoint(value: float) -> tuple[float, bool]:
+    """Clamp to the firmware range and round to its 0.1 step.
+
+    Returns the value to send and whether it had to be clamped - the caller
+    reports that in ``CommandResult.clamped_fields`` (design section 6.3.3).
     """
     number = float(value)
-    if number != number:  # NaN
-        raise ValueError("setpoint must be a number")
-    number = round(number, 1)
-    return max(TARGET_TEMP_MIN, min(TARGET_TEMP_MAX, number))
+    if not math.isfinite(number):
+        raise ValueError(f"setpoint must be a finite number, got {value!r}")
+    rounded = round(number, 1)
+    clamped = max(TARGET_TEMP_MIN, min(TARGET_TEMP_MAX, rounded))
+    return clamped, clamped != rounded
+
+
+def quantize_temperature(value: float | None) -> float | None:
+    """Normalize to the device resolution of 0.1 degC."""
+    if value is None:
+        return None
+    return round(float(value), 1)
 
 
 def parse_optional_float(value: object) -> float | None:
-    """Parse a firmware value: numbers, ``None``, the string ``"None"``, nan."""
-    if value is None:
+    """Parse a firmware value: number, ``None``, ``"None"``, ``nan`` -> None."""
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, str):
         text = value.strip()
@@ -133,23 +213,38 @@ def parse_optional_float(value: object) -> float | None:
             number = float(text.replace(",", "."))
         except ValueError:
             return None
-        return None if number != number else number
-    if isinstance(value, bool):
-        return None
+        return None if math.isnan(number) else number
     if isinstance(value, (int, float)):
         number = float(value)
-        return None if number != number else number
+        return None if math.isnan(number) else number
     return None
 
 
-def quantize_temperature(value: float | None) -> float | None:
-    """Normalize to the device resolution of 0.1 degC.
+#: fields that never make a state "changed"
+_VOLATILE_FIELDS = frozenset({"updated_at", "last_seen", "revision"})
 
-    The firmware stores every temperature as an int16 scaled by 10 and prints it
-    with one decimal (formatScaled()), so finer values cannot exist on the MQTT
-    path. A native JSON reply could carry more decimals; quantizing here keeps
-    both backends reporting the same numbers for the same device.
-    """
-    if value is None:
-        return None
-    return round(float(value), 1)
+
+def changed_fields(previous: ThermostatState | None, current: ThermostatState) -> frozenset[str]:
+    """Field names that differ between two snapshots (for ``StateChange.changed``)."""
+    if previous is None:
+        return frozenset()
+    changed = set()
+    for f in dataclasses.fields(ThermostatState):
+        if f.name in _VOLATILE_FIELDS:
+            continue
+        if getattr(previous, f.name) != getattr(current, f.name):
+            changed.add(f.name)
+    return frozenset(changed)
+
+
+def state_kind(previous: ThermostatState | None, current: ThermostatState) -> str:
+    """Classify a transition: initial, online, offline, reboot or update."""
+    if previous is None:
+        return "initial"
+    if previous.available != current.available:
+        return "online" if current.available else "offline"
+    if current.uptime_s and previous.uptime_s and current.uptime_s < previous.uptime_s:
+        return "reboot"
+    if current.revision and previous.revision and current.revision < previous.revision:
+        return "reboot"
+    return "update"
