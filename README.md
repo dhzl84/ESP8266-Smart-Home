@@ -35,6 +35,38 @@ SW Built with PlatformIO in Visual Studio Code, some great [Arduino](https://www
 * provide a nice front end
 * stay locally operational if not connected to a network
 
+## Host-side thermostat integration (MQTT or native HTTP)
+
+The thermostats publish their state over MQTT, and the host side has always consumed that broker. It can
+also talk to a device **directly over its own HTTP API** - no broker in the path. Both transports sit
+behind one backend-agnostic interface (`host/thermostat/backend.py`), so consumer code does not change
+when you switch:
+
+```sh
+# legacy path - default, unchanged behaviour
+export THERMOSTAT_BACKEND=mqtt
+export THERMOSTAT_MQTT_HOST=10.0.0.20
+export THERMOSTAT_DEVICES='["5ccf7f1a2b3c"]'
+
+# native path - the device's own web server, no broker
+export THERMOSTAT_BACKEND=native
+export THERMOSTAT_DEVICES='[{"id":"5ccf7f1a2b3c","name":"Living room","host":"10.0.0.51"}]'
+
+PYTHONPATH=host python -m thermostat status
+```
+
+Native mode needs firmware `2026.11.09` or newer and **no firmware configuration at all**: the device
+keeps serving MQTT in parallel, which makes rollback a one-line change and a restart.
+
+* Operator guide - enable it, provision the devices, verify, roll back, limitations:
+  [`docs/thermostat-native-migration.md`](docs/thermostat-native-migration.md)
+* Design and protocol: [`docs/thermostat-native-design.md`](docs/thermostat-native-design.md) ·
+  interface overview: [`docs/thermostat-backends.md`](docs/thermostat-backends.md) ·
+  native client notes: [`docs/thermostat-native-client.md`](docs/thermostat-native-client.md)
+* Tests: `python -m pytest tests/e2e -v` runs the same read/setpoint/mode/offline/recovery scenario
+  against a simulated device for **both** backends (with a minimal in-process MQTT broker, so no system
+  service is needed); see also [`CHANGELOG.md`](CHANGELOG.md).
+
 ## Software
 
 * Master branch only provides (pre-)release SW
