@@ -10,3 +10,10 @@ backup
 /.pio/
 /.cache/
 /version
+# python host tooling (host/)
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/

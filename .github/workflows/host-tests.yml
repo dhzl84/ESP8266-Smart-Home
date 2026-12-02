@@ -1,0 +1,35 @@
+name: Host tests
+
+# The firmware CI (main.yml) builds and lints src/. This workflow tests the host
+# side: host/thermostat puts MQTT and native transport behind one interface, and
+# tests/test_contract.py runs the same suite against both adapters.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'host/**'
+      - 'docs/thermostat-*.md'
+      - '.github/workflows/host-tests.yml'
+  pull_request:
+    paths:
+      - 'host/**'
+      - 'docs/thermostat-*.md'
+      - '.github/workflows/host-tests.yml'
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: install
+        working-directory: host
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[mqtt,test]'
+      - name: test
+        working-directory: host
+        run: python -m pytest -q
