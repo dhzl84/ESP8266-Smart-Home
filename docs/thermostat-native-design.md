@@ -4,10 +4,9 @@ Status: proposed, for review
 Scope: replace the MQTT broker between the application and the ESP8266/ESP32 thermostats with a direct
 integration, while keeping the MQTT path working behind the same abstraction.
 Reference revision: `b87a472` (branch `feature/thermostat-native`, based on `main`).
-Author input: firmware source of this repository. `docs/thermostat-mqtt-audit.md` did not exist on disk when
-this document was written (the audit task ran in parallel), so the behaviour inventory in §2 was derived
-directly from the code and carries `file:line` references. It is authoritative for this design and is
-reconciled against the audit document in §2.1.
+Author input: the firmware source of this repository, plus `docs/thermostat-mqtt-audit.md` (commit `98a2b52`),
+which landed after the first draft. The behaviour inventory in §2 was derived from the source and carries
+`file:line` references; the reconciliation against the audit is in §2.2.
 
 ---
 
@@ -52,13 +51,13 @@ Non-goals (deliberately out of scope):
 | B01 | **Full state document**, published to `<prefix>/climate/<node>/thermostat/state` as JSON with exactly these fields: `name`, `dev`, `mode` (`heat`\|`off`), `state` (`heating`\|`off`), `target_temp`, `current_temp`, `humidity`, `hysteresis`, `sens_status` (`ok`\|`error`), `sens_scale` (calibration factor, int), `sens_offs`, `fw`, `ip`. All numbers are JSON **strings**. | `src/c_mqtt.cpp:89-112`, `src/main.cpp:1348-1410` |
 | B02 | **State publish cadence**: every `mqtt_publish_cycle` **minutes** (config key `mqttPubCycle`, default **5**), *and immediately* whenever `Thermostat::new_data_` is set (setpoint, mode, hysteresis, calibration, sensor values). | `src/main.cpp:1113-1116`, `src/spiffs.cpp:104` |
 | B03 | **Retained state**: the state message is published with `retain=true`, QoS 1, so a late subscriber reads the last value without waiting for the next cycle. | `src/main.cpp:1402-1407` |
-| B04 | **Availability**: on connect the device publishes `online` (retained, QoS 1) to `.../thermostat/availability`; the broker publishes `offline` (retained) as last will on ungraceful disconnect. | `src/main.cpp:543`, `src/main.cpp:552` |
+| B04 | **Availability**: on connect the device publishes `online` (retained, QoS 1) to `.../thermostat/availability`; the broker publishes `offline` (retained) as last will on ungraceful disconnect. The LWT only fires after the keepalive expires (180 s keepalive → up to ~270 s), so "offline" is **not** instant today. | `src/main.cpp:543`, `src/main.cpp:552` |
 | B05 | **Setpoint command**: topic `.../targetTempCmd`, payload = decimal degrees Celsius as text (`"21.5"`), resolution 0.1 °C, clamped to **15.0 … 25.0 °C**; non-numeric payloads are ignored; a payload equal to the current target is a no-op. | `src/main.cpp:1780-1789`, `src/c_thermostat.cpp:192-205`, `src/c_thermostat.h:6-12` |
 | B06 | **Mode command**: topic `.../thermostatModeCmd`, payload `heat` or `off`; anything else is ignored. | `src/main.cpp:1790-1797` |
 | B07 | **Hysteresis command**: topic `.../changeHysteresis`, payload = integer tenths of °C, clamped to **2 … 20** (0.2 … 2.0 °C). Derives asymmetric high/low thresholds from the clamped value. | `src/main.cpp:1823-1836`, `src/c_thermostat.cpp:128-160` |
-| B08 | **Sensor calibration command**: topic `.../changeSensorCalib`, payload `"<offset>;<factor>"` (integers, `;`-separated), applied live **and** persisted. Range enforced by the UI path: factor 50…200, offset −50…50. | `src/main.cpp:1811-1822`, `src/helpers.cpp:121-150`, `src/main.cpp:1509-1547` |
+| B08 | **Sensor calibration command**: topic `.../changeSensorCalib`, payload `"<offset>;<factor>"` (integers, `;`-separated), applied live **and** persisted. The MQTT path only rejects `factor == 0`; the UI path clamps factor 50…200 and offset −50…50 (tenths). | `src/main.cpp:1811-1822`, `src/helpers.cpp:121-150`, `src/main.cpp:1509-1547` |
 | B09 | **Rename command**: topic `.../changeName`, payload = new name; persisted; when discovery is enabled the device **restarts** so HA re-creates the entities under the new name. | `src/main.cpp:1798-1810`, `src/main.cpp:1455-1470` |
-| B10 | **Restart command**: topic `.../systemRestartRequest`, payload `PRESS` → planned restart (config saved first). On every connect the device also publishes `false` (not retained) to that topic as a "restart executed" signal. | `src/main.cpp:1759-1770`, `src/main.cpp:836` |
+| B10 | **Restart command**: topic `.../systemRestartRequest`, payload `PRESS` → planned restart. Immediately before rebooting the device publishes `false` (not retained) to the same topic (this clears a retained `PRESS`), then waits 3 s and restarts. | `src/main.cpp:1759-1770`, `src/main.cpp:829-845` |
 | B11 | **Firmware update command**: topic `.../updateFirmware`, payload `PRESS` → device pulls `update_server_address` over plain HTTP (`HTTPUpdate`) and reboots. Discovery is *not* re-removed on this path. | `src/main.cpp:1771-1779`, `src/main.cpp:1159-1201` |
 | B12 | **Outside temperature feed** (device ← app): topic `homeassistant/outsideTemperature` (global, no node id), payload decimal °C. Non-numeric payloads (`unknown`, `unavailable`) must be **dropped** — treating them as 0.0 would fake an outside temperature. Value is display-only (top-left of the OLED), never persisted. | `src/main.cpp:1837-1851`, `src/main.cpp:1069-1074` |
 | B13 | **Discovery**: six retained HA discovery documents on `homeassistant/<component>/<node>/thermostat<...>/config`: `climate` (`mode_cmd_t`, `mode_stat_t`, `temp_cmd_t`, `temp_stat_t`, `curr_temp_t`, `act_t`, `avty_t`, `json_attr_t`, `min_temp=15`, `max_temp=25`, `temp_step=0.5`, `modes=[heat,off]`, `uniq_id=<node>_climate`, device block with `ids=[<node>]`, `mdl="ESP8266 Thermostat"`, `name="Thermostat <name>"`, `sw=<firmware>`, `mf=dhzl84`, `cu=http://<name>/`), `binary_sensor` `State` (`dev_cla=heat`, `pl_on=heating`, `pl_off=off`), `sensor` `Temperatur`, `sensor` `Luftfeuchtigkeit`, `button` `Neustart`, `button` `Firmwareupdate` (both buttons QoS 1). | `src/c_mqtt.cpp:115-337`, `src/main.cpp:1306-1330` |
@@ -70,15 +69,37 @@ Non-goals (deliberately out of scope):
 | B19 | **Sensor error semantics**: while the sensor fails or before the first filtered sample, `current_temp`/`humidity` are `"None"` (string) and `sens_status` is `error`; the relay keeps following the last valid state machine. | `src/main.cpp:1359-1379`, `src/c_thermostat.cpp` |
 | B20 | **Payload budget**: discovery document ≤ 1152 B (`cMQTT_PAYLOAD_SIZE`), state ≤ 384 B; builders write into caller-provided buffers (no heap allocation on the publish path) and refuse to publish a truncated document. | `src/c_mqtt.h:4-9`, `src/c_mqtt.cpp:72-87` |
 | B21 | **No command queueing**: a command published while the device is offline is lost (QoS 1 to a broker with no persistent session). Nothing today replays it later. | derived from `src/main.cpp:1091-1100` |
-| B22 | **Config by HTTP**: the device's own page accepts `cmd=<key>,<value>` pairs (name, calibration, hysteresis is MQTT-only, mqtt host/port/user/password, discovery toggle, timezone, brightness, …). It is **unauthenticated** on port 80. | `src/main.cpp:1427-1750`, comment at `src/main.cpp:745` |
+| B22 | **Config by HTTP**: the device's own page accepts a single `cmd=<key>:<value>` argument per POST (delimiter is `:`, `splitHtmlCommand()`), plus dedicated `TargetStep`/`ThermostatMode`/`InputMethod`/`Sensor`/`LogLevel` arguments. Keys: name, calibration, mqtt host/port/user/password, discovery toggle, timezone, brightness, … (hysteresis is MQTT-only today). It is **unauthenticated** on port 80, station mode only, no AP/captive-portal fallback. | `src/main.cpp:1427-1750`, `src/helpers.cpp:210-227`, comment at `src/main.cpp:745` |
+| B23 | **Daily planned restart** at 04:00 (`planned_restart`): the device disconnects and reboots once a day. Any consumer must treat the daily availability blip as normal. | `src/main.cpp:797-810` |
+| B24 | **Name is the MQTT client id** (and hostname): two devices with the same name evict each other on the broker; topics are keyed by chip id, so identity survives a rename. | `src/main.cpp:545`, `src/helpers.cpp:229-239` |
 
 ### 2.2 Reconciliation with `docs/thermostat-mqtt-audit.md`
 
-The audit document was produced by a parallel task and was not present in the repository when this design was
-written. §2.1 is a source-level inventory and is complete for the firmware as of `b87a472`. If the audit
-document (when it lands) lists an interaction that is missing here, the missing row is added to §2.1 and
-mapped in §10; the design does not become valid by omission. Rows that already have a native equivalent:
-B01–B20, B22 (unchanged, not replaced). B21 is intentionally changed and called out in §5.11.
+The audit landed after this design was first written (commit `98a2b52` on `main`, `docs/thermostat-mqtt-audit.md`).
+§2.1 was derived from the same source tree and has now been reconciled against it. The audit is a superset in
+detail, not in scope; the differences found and closed were:
+
+1. **LWT is not instant** — the audit measures the keepalive (180 s) and the broker's 1.5× rule, i.e. up to
+   ~270 s. B04, §5.10 and deviation D1 were corrected: the native path is *faster* to detect a dead device
+   (≤ 45 s), not slower.
+2. **Restart publishes `false` immediately before the reboot**, not on connect, and then waits 3 s. B10,
+   §5.6 (`restart_in_ms`) corrected.
+3. **Persistence is debounced by 30 minutes** (`FS_WRITE_DEBOUNCE`), not "on change". §5.12 and the error
+   model were rewritten: a mutation cannot be told synchronously that the flash write failed; the state
+   document carries `storage` instead.
+4. **The web UI command delimiter is `:`**, not `,`. B22 and the provisioning steps corrected.
+5. **No AP/captive portal**: WiFi credentials come from `src/config.h` at build time. §5.8 corrected.
+6. **The MQTT calibration path only rejects `factor == 0`** (no upper clamp); the UI clamps 50…200. Native
+   follows the UI range — recorded as deviation D7.
+7. **`fw` carries an `r`/`d` prefix** (release/debug) — examples fixed.
+8. **A daily planned restart at 04:00 exists** — added as B23 and to the failure analysis.
+9. **The device name is the MQTT client id**, so duplicate names collide today (B24); the native path keys on
+   the chip id, which is also why rename is safe (§7.4).
+10. **`min_temp`/`max_temp`/`temp_step` are literals** in the discovery payload, not derived from the clamp
+    constants. The native descriptor must use the same literals, and the entity-id diff test (T12) asserts it.
+
+Behaviour rows without an equivalent were not found: B01–B24 all map in §10. B21 is intentionally changed
+and is called out in §5.11.
 
 ---
 
@@ -91,7 +112,7 @@ B01–B20, B22 (unchanged, not replaced). B21 is intentionally changed and calle
 | Firmware delta | **≈ 0 new libraries**: `ESP8266WebServer`/`WebServer` is already running on :80 (`src/main.cpp:301-305`, `handleClient()` at `:677`); new handlers are ~500 lines of C++ using the existing fixed-buffer JSON builders | +10–15 kB flash (arduinoWebSockets / links2004), per-frame buffers, fragmentation handling | custom framing, sequence numbers, keepalive, reconnect, partial-read handling — ~800–1200 lines, all of it ours to debug |
 | RAM on ESP8266 | transient: one request line + ≤256 B body; handlers write into `char[384]`/`char[512]` stack buffers (pattern already in `buildStateJSON`) | 2–4 kB per connection held permanently + malloc churn; the device already keeps a 2048 B MQTT buffer (`src/main.cpp:117`) | 1–2 kB ring buffer + parser state, permanently |
 | Flash budget | release OTA image is **327,473 B**; the `eagle.flash.1m64` layout leaves room, and no library is added | adds a lib to a build that is already CI-gated by cpplint and size-sensitive (`compress_firmware.py`) | small library, but a second protocol implementation in the app |
-| TLS | BearSSL `BEARSSL_SSL_BASIC` is compiled in (`platformio.ini`), but an HTTPS *server* needs a cert + ~1.5–2 kB handshake heap per connection and blocks the single loop; a *client*-only design does not help because in option A the device is the server | TLS would need `wss://` on the device: same server-side problem | same problem |
+| TLS | BearSSL `BEARSSL_SSL_BASIC` is compiled in (`platformio.ini`) but currently unused, and it gives a *client* only in practice: an HTTPS **server** needs a cert + ~1.5–2 kB handshake heap per connection and blocks the single loop; a client-only design does not help because in option A the device is the server | TLS would need `wss://` on the device: same server-side problem | same problem |
 | NAT / firewall | pull works whenever the app can reach the device: both live on the same L2 (`10.0.0.0/24`, `192.168.178.0/24`); the device already advertises `cu=http://<name>/` in discovery, i.e. it already assumes HTTP reachability | no advantage: the device is still the listener; a WS upgrade does not traverse NAT | CoAP/UDP is *blocked* by stateful firewalls unless the device initiates |
 | Setpoint latency | one RTT on LAN: 20–80 ms measured expectation, p95 target ≤ 500 ms (§5.10) | push helps state, not commands | same RTT as HTTP, minus HTTP parsing |
 | Command/ack semantics | request → response, absolute-value commands are idempotent, status codes give typed errors, read-back is free (response carries the full state) | needs message ids + dedupe; ack = another frame | needs sequence numbers + retransmit logic |
@@ -100,8 +121,8 @@ B01–B20, B22 (unchanged, not replaced). B21 is intentionally changed and calle
 
 ### 3.2 Decision
 
-**Option A: HTTP/1.1 REST over the existing port 80, pull-based, with an optional outbound push added in
-phase 2 (B/§5.9) for event latency.**
+**Option A: HTTP/1.1 REST over the existing port 80, pull-based, plus an outbound push channel (§5.9) that is
+required for event-latency parity before the broker is switched off.**
 
 Reasons, in order of weight:
 
@@ -125,8 +146,8 @@ Reasons, in order of weight:
 
 ### 3.3 Consequences
 
-- Polling means the app samples state; a relay transition can be up to one poll interval late. Accepted for
-  phase 1 with `T_poll = 10 s` (default), and fixed in phase 2 by the push channel (§5.9).
+- Polling means the app samples state; a relay transition can be up to one poll interval late. This is closed
+  by the push channel (§5.9), which is a gate for M3 (broker off), not by the choice of transport.
 - Every request is a new TCP connection (`Connection: close`); the ESP8266 server does not keep alive.
   Measured cost on LAN is tens of milliseconds. No connection pooling, no keep-alive headers.
 - The device's HTTP server is single-threaded inside the main loop: the app must never send concurrent
@@ -232,8 +253,8 @@ Unchanged, for reference: `GET /` (settings page), `GET /restart`, `GET /api/sta
 | POST | `/api/v1/outside-temperature` | yes | outside temperature for the display | B12 |
 | POST | `/api/v1/restart` | yes | planned restart (202) | B10 |
 | POST | `/api/v1/update` | yes | trigger firmware pull (202) | B11 |
-| GET | `/api/v1/events?since=<rev>&wait=<ms>` | yes | phase 2: long-poll for a newer revision | B02 latency |
-| POST | `/api/v1/announce` | yes | phase 2 (server side defined, device side optional): device notifies the app | §5.9 |
+| GET | `/api/v1/events?since=<rev>&wait=<ms>` | yes | not in v1 — superseded by the push channel (§5.9); listed so nobody invents a long-poll | B02 latency |
+| POST | `/api/v1/announce` | yes | phase 2 convenience: device announces itself to the app (§5.8, §5.9) | B18 |
 
 Rules that make the client simple:
 
@@ -250,7 +271,7 @@ Rules that make the client simple:
   that insist on standard headers).
 - Missing/empty token on the device → the device is **unprovisioned**: every `/api/v1/*` call except
   `/api/v1/info` returns **401** `E_UNPROVISIONED`. Provisioning happens in the device's own settings page
-  (`cmd=api_token,<32 hex>`) or over serial — never over the network by an unauthenticated caller.
+  (`cmd=api_token:<32 hex>`) or over serial — never over the network by an unauthenticated caller.
 - Wrong token → **401** `E_UNAUTHORIZED`. Comparison is constant-time.
 - 5 failed attempts within 60 s → **429** `E_RATE_LIMITED` with `Retry-After: 60`, and a level-1 log line.
 - Rotation: set a new token in the web UI, then update the app config; the old token is rejected from the
@@ -275,11 +296,12 @@ Rules that make the client simple:
   "sensor": "ok",
   "calibration": { "factor": 100, "offset": -2.0 },
   "outside_c": 7.0,
-  "firmware": "2026.11.10",
+  "firmware": "r2026.11.11",
   "ip": "192.168.178.32",
   "rssi": -61,
   "uptime_s": 8123,
   "revision": 4711,
+  "storage": "ok",
   "mqtt": { "enabled": true, "connected": true }
 }
 ```
@@ -301,11 +323,12 @@ Field rules:
 | `calibration.factor` | int | 50…200 |
 | `calibration.offset` | number | °C, −5.0…5.0, one decimal (the UI stores tenths; the wire value is °C) |
 | `outside_c` | number \| null | last value accepted from the app (B12); `null` if never received |
-| `firmware` | string | `FW` (matches the MQTT `fw` field) |
+| `firmware` | string | `FW` with its `r`/`d` prefix, e.g. `r2026.11.11` (matches the MQTT `fw` field) |
 | `ip` | string | dotted quad |
 | `rssi` | int \| null | `null` while the link is down |
 | `uptime_s` | int | seconds since boot |
 | `revision` | int | monotonic per boot, increments on every state change (B02), wraps at 2^32 |
+| `storage` | enum `ok`\|`pending`\|`write_failed` | outcome of the last `/configJSON` write attempt (§5.12) |
 | `mqtt` | object | `enabled` = MQTT path compiled-in *and* configured; `connected` = live session. Lets the app watch the dual-run phase without another endpoint |
 
 **Mapping from the MQTT payload (B01).** The native document is the same information with the string/number
@@ -327,7 +350,7 @@ the dual-run phase:
 | `sens_offs` (`"-2.0"`) | `calibration.offset` | string → number, identity in °C |
 | `fw` | `firmware` | identity |
 | `ip` | `ip` | identity |
-| — | `outside_c`, `rssi`, `uptime_s`, `revision`, `mqtt`, `api` | new, additive |
+| — | `outside_c`, `rssi`, `uptime_s`, `revision`, `storage`, `mqtt`, `api` | new, additive |
 
 ### 5.5 `GET /api/v1/info` (no auth)
 
@@ -402,7 +425,7 @@ no `"` `\`. On success: persisted, mDNS/OTA host updated after the restart, and 
 device restarts — so this endpoint answers **202**:
 
 ```json
-{ "accepted": true, "restart_in_ms": 1500, "discovery_enabled": true }
+{ "accepted": true, "restart_in_ms": 3000, "discovery_enabled": true }
 ```
 
 If discovery is disabled, it answers `200` + state document with the new name. Renaming a device that is
@@ -415,7 +438,8 @@ this replaces the `unknown`/`unavailable` string filtering of B12. Range −50�
 not persisted (parity).
 
 **Restart** — `POST /api/v1/restart`, body `{}`. Saves config, then restarts. `202`
-`{"accepted":true,"restart_in_ms":1500}`. Replaces `PRESS` on `systemRestartRequest` (B10). The
+`{"accepted":true,"restart_in_ms":3000}`. Replaces `PRESS` on `systemRestartRequest` (B10); 3 s is the
+firmware's existing `delay()` before `ESP.restart()`. The
 "restart executed" signal of B10 becomes observable without a broker: `uptime_s` drops and `revision` resets.
 
 **Update** — `POST /api/v1/update`, body `{}`. Sets the same `update_firmware` flag the MQTT path sets, and
@@ -454,7 +478,9 @@ Every error response has the same envelope:
 | 415 | `E_MEDIA_TYPE` | `Content-Type` not `application/json` |
 | 429 | `E_RATE_LIMITED` | auth lockout; `Retry-After` header set |
 | 500 | `E_INTERNAL` | JSON build overflow or unexpected state; the response is still valid JSON |
-| 503 | `E_UNAVAILABLE` | config write failed (LittleFS full); the change was **not** applied |
+
+Persistence failures are **not** an error of the mutation (the write is debounced by 30 minutes, §5.12); they
+appear as `storage: "write_failed"` in the state document.
 
 Client-side codes (never on the wire, §6.4): `E_UNREACHABLE`, `E_TIMEOUT`, `E_MALFORMED`, `E_AUTH`,
 `E_HTTP_STATUS`, `E_STALE`, `E_OFFLINE`, `E_NOT_FOUND_DEVICE`.
@@ -480,7 +506,9 @@ Three layers, in this order of authority:
    ```
 
    The inventory is what the app trusts: a device that answers but is not listed is *not* driven (it is
-   reported as `unknown_device`).
+   reported as `unknown_device`). Removing an entry de-registers the device: polling and publishing stop and
+   its entities are withdrawn on the next `list_devices`, while the device itself keeps heating autonomously
+   (that is the whole point of the firmware).
 
 2. **mDNS discovery (convenience).** The firmware already answers on `<name>.local` (B18). On start the app
    browses `_http._tcp` (Avahi/Bonjour), and for every candidate calls `GET /api/v1/info`; a `200` with
@@ -493,20 +521,27 @@ Three layers, in this order of authority:
    records `source_ip` and offers it as a suggested host. This is the NAT-traversal story: the device talks
    out, the app never has to be reachable from the device's segment.
 
-**Provisioning a new device** (no broker, no cloud): flash → device starts in AP+STA setup as today →
-human opens the settings page → sets WiFi, name, and pastes the token generated by the app
-(`thermostatctl device add --name wohnzimmer` prints a 32-hex token) → `cmd=api_token,<token>` → the app
-validates with `GET /api/v1/info` (`auth_required: true`) plus an authenticated `GET /api/v1/state` before
-it marks the device `ready`. There is no pairing protocol, no broadcast secret, no default token. A device
-whose token is unknown is recoverable only by a human with access to its page or serial console — that is the
-intended property.
+**Provisioning a new device** (no broker, no cloud). The device is station-only, there is no captive portal:
+WiFi credentials come from `src/config.h` at flash time (generated by `config.sh`, untracked) — this is
+unchanged and is the prerequisite for the device ever appearing on the LAN. Then:
 
-### 5.9 Phase-2 push channel (event latency)
+1. The human generates a token in the app: `thermostatctl device add --name wohnzimmer` prints a 32-hex token
+   and the inventory entry skeleton.
+2. The human opens `http://wohnzimmer.local/` and submits `cmd=api_token:<token>` (plus `cmd=name:<name>` if it
+   differs from the chip id default). Persisted immediately.
+3. The app validates: `GET /api/v1/info` (`auth_required: true`) plus an authenticated `GET /api/v1/state`, then
+   marks the device `ready` and starts polling; `mqtt_enabled` may stay `true` during the migration.
+
+There is no pairing protocol, no broadcast secret, no default token. A device whose token is unknown is
+recoverable only by a human with access to its page or serial console — that is the intended property.
+
+### 5.9 Push channel (event latency)
 
 Problem: a relay transition is invisible for up to `T_poll`. MQTT pushed it immediately, and the HA
 `history_stats` sensors count heating cycles (B13 templates), so the sampling loss is user-visible.
 
-Contract (both directions defined now, implementation optional and independently shippable):
+Contract (both directions defined now; shippable independently of the pull path, but a gate before M3 removes
+the broker):
 
 - Config on the device: `notify_url` (max 128 B, empty = off) and the same `api_token`.
 - Device → app: `POST <notify_url>` with `X-Thermostat-Token`, body = full state document (≤ 768 B),
@@ -534,7 +569,8 @@ Contract (both directions defined now, implementation optional and independently
 | Poll interval `T_poll` | 10 s ±10 % jitter | 6 samples/min, well inside the 30 s sensor cycle (`sensUpdInterval`, default 30 s) |
 | Poll interval with push | 60 s ±10 % | push carries the events; poll reconciles |
 | Backoff on failure | 10 → 20 → 40 → 60 s (cap) | a dead device must not burn the loop |
-| Offline threshold | 3 consecutive failures **or** `now - last_seen > 45 s` | MTTR bound; MQTT's LWT was instant — see §5.11 |
+| Offline threshold | 3 consecutive failures **or** `now - last_seen > 45 s` | MTTR bound; the broker's LWT needs keepalive expiry (~270 s), so this is faster — see §5.11 D1 |
+| Planned restart window | daily 04:00 (B23) | expect one `reboot` event per device per day; do not raise it as an alarm |
 | Recovery probe | `GET /api/v1/info` | unauthenticated, cheap; on success, immediate full poll |
 | `update` exception | a connection reset within 5 s of a `202` from `/update` is **success** | the device reboots as soon as the download starts |
 | Per-device concurrency | 1 in-flight request | single-threaded device |
@@ -553,20 +589,30 @@ Availability model (replaces retained LWT):
 
 | # | MQTT today | Native | Why it is acceptable |
 |---|---|---|---|
-| D1 | LWT publishes `offline` instantly | offline detected after ≤ 45 s | 10-minute automations are unaffected; the OLED/IP is unchanged. Push mode narrows it to one poll of the *notification* receiver |
+| D1 | LWT publishes `offline` — but only once the 180 s keepalive expires (~270 s worst case) | offline detected after ≤ 45 s | Strictly faster than today, so the "offline for 10 minutes" automation cannot regress. The OLED/IP behaviour is unchanged |
 | D2 | Commands to an offline device are silently lost (B21) | `setpoint`/`mode` return `DeviceOffline` to the caller; no queue | Silence is the bug. Callers can now retry deliberately or surface "device offline". Parity is preserved for the *device* (it still receives nothing) |
 | D3 | Unknown mode string is ignored | `400 E_ENUM` | An ignored command looked like success to HA. A typed error is strictly more correct |
 | D4 | Numbers are JSON strings, `"None"` for absence | numbers and `null` | Adapter mapping table (§5.4) makes both adapters produce identical app-level states |
 | D5 | State can lag a broker restart / retained message is the only truth | state is polled from the device, with `last_seen` | Removes the "retained message is stale but looks fresh" failure mode |
 | D6 | Discovery is the broker's job; entities appear on reconnect | the app owns the entity set; the device only reports identity | Necessary: no broker, no discovery document. §7.4 keeps entity ids stable |
+| D7 | Calibration factor: MQTT path only rejects `0`, UI clamps 50…200 | native clamps 50…200 (UI range) | A factor of 400 is a configuration accident, never an intent. Deviation is surfaced as `clamped_fields=("calibration.factor",)` |
+| D8 | State has no persistence, revision or link telemetry | `storage`, `revision`, `rssi`, `uptime_s` added | Additive only; the MQTT adapter leaves them at `None`/default, both adapters still compare equal on the shared fields (§6.3, vector 19) |
 
 ### 5.12 Persistence and side effects (firmware)
 
-- `setpoint`, `mode`, `hysteresis`, `calibration`, `name`, `api_token`, `mqtt_enabled`: written to
-  `/configJSON` with the existing debounce (`FS_WRITE_DEBOUNCE`), same as today (B16). A failed write answers
-  `503 E_UNAVAILABLE` and leaves the RAM value rolled back — a command must never look accepted and vanish.
-- `outside_c`, `revision`, `uptime_s`, `rssi`: RAM only.
-- Side effects: `name` may restart (B09), `update` reboots on success (B11), `restart` obviously.
+- `setpoint`, `mode`, `hysteresis`, `calibration`: applied in RAM immediately; mirrored into `myConfig` and
+  written to `/configJSON` by `FS_MAIN()` **30 minutes after the last change** (`FS_WRITE_DEBOUNCE`,
+  `src/main.cpp:220`, `:1226-1261`) — exactly the MQTT path's behaviour (B16).
+- `name`, `api_token`, `mqtt_enabled`: written immediately (with restart for `name` when discovery is on) and
+  a failed write is retried next loop, as today.
+- Because the write is asynchronous, a mutation **cannot** report "persisted" at request time. Instead the
+  state document carries `storage: "ok" | "pending" | "write_failed"` reflecting the last write attempt, and
+  `E_UNAVAILABLE` is not used for it. The client must not claim durability; it may raise a warning event when
+  `storage` turns `write_failed` (LittleFS full) and keep commanding, since RAM state still works.
+- Flash-wear rationale: `saveConfiguration()` rewrites the whole document, so persisting on every poll result
+  (temperature drift) would burn cycles for nothing. Only user-driven values are persisted, as today.
+- `outside_c`, `revision`, `uptime_s`, `rssi`, `storage`: RAM only.
+- Side effects: `name` may restart (B09), `update` reboots on success (B11), `restart` obviously (3 s).
 
 ---
 
@@ -626,6 +672,7 @@ class ThermostatState:
     rssi: int | None
     uptime_s: int
     revision: int
+    storage: str                       # "ok" | "pending" | "write_failed"
     source: str                        # "mqtt" | "native" — never used for branching
     available: bool
     last_seen: datetime                # timezone-aware, UTC
@@ -694,9 +741,9 @@ revision order, and never block the poller (a slow callback is awaited, not drop
 
 ### 6.3 Semantics every backend must satisfy (the contract that makes them interchangeable)
 
-1. `get_state` never performs I/O for native-with-cache and always for MQTT-less cache misses: it returns the
-   last known snapshot, raising `UnknownDevice` for an id that is not in the inventory. It never raises
-   because the device is offline — it returns `available=False`.
+1. `get_state` returns the last known snapshot and never performs I/O; `refresh` is the call that goes and
+   looks now. An id that is not in the inventory raises `UnknownDevice`; a device that is offline never raises
+   from `get_state`, it returns `available=False`.
 2. `refresh` is the only "go and look now" call; both backends may implement it as a no-op-with-cache-read
    where the protocol has no pull.
 3. Mutations validate locally *before* sending: `set_setpoint` outside 15.0…25.0 is **not** an error, it is
@@ -810,6 +857,9 @@ M1's shadow mode is the important one: the native backend polls, caches and *com
 adapter's cached state, emitting a metric/log line `state_divergence{device,field}` and refusing to write.
 That is how this design is validated against reality instead of against my reading of the code.
 
+Two hard gates: **M3 requires T13 (push)** because the audit (§8.5) requires event-driven updates, and it
+requires the entity-id diff test (§7.4) to pass, because that is what the user's automations depend on.
+
 ### 7.4 Rollback
 
 - **App level (seconds):** set `THERMOSTAT_BACKEND=mqtt` and restart. The devices still publish (their
@@ -824,7 +874,8 @@ That is how this design is validated against reality instead of against my readi
   `<chipid>_state`, `<chipid>_sensTemp`, `<chipid>_sensHum`, `<chipid>_swRestart`, `<chipid>_swUpdate`, the
   device identifiers `[<chipid>]`, `manufacturer=dhzl84`, `model=ESP8266 Thermostat`,
   `configuration_url=http://<name>/`. Any deviation breaks `history_stats` (B13 templates) and the user's
-  automations. This is a testable acceptance criterion, not a hope.
+  automations. This is a testable acceptance criterion, not a hope. Every entity's availability is driven by
+  the same `available` flag of the device state (audit §8.9), never by a per-entity guess.
 
 ### 7.5 Removing the broker from the device
 
@@ -843,8 +894,8 @@ separate risk.
 | WiFi down on device | same as above | same | auto |
 | App cannot resolve mDNS | `info` probe fails permanently while IP works | logs `unresolvable_host`, keeps the inventory entry | human sets `host: <ip>` |
 | Token rotated on device only | 401 on next poll | `AuthRejected`, device marked `auth_failed` (not offline), no retry storm | human updates env |
-| Flash write fails | 503 from mutation | command reported failed, RAM value rolled back | human frees space (config page) |
-| Device reboot (planned or not) | `uptime_s` decreased / `revision` reset | `reboot` event; poll resumes; no duplicate commands | auto |
+| Flash write fails | `storage` flips to `write_failed` on the next state read | RAM value keeps working; a warning event is raised; nothing is silently lost until a reboot | human frees space (config page) |
+| Device reboot (planned or not) | `uptime_s` decreased / `revision` reset | `reboot` event; poll resumes; no duplicate commands. The daily 04:00 planned restart (B23) produces exactly this once a day | auto |
 | Update triggered | 202 + reset | client treats reset as success, then watches for the new `firmware` string within 120 s | human re-triggers if it did not come back |
 | App restart | — | cache is cold; first poll fills it; subscribers get `initial` | auto |
 | Two app instances | both poll and command | last writer wins (absolute commands), duplicate events | run one instance; document it |
@@ -881,6 +932,15 @@ Both implementers test against these. `$T` = a valid token, `$H` = `wohnzimmer.l
     (device simulator); both produce equal `ThermostatState` objects for the same device phase.
 20. Rollback test: `THERMOSTAT_BACKEND` flips `native → mqtt` at runtime (restart), all call sites keep
     working, no code change, HA entity ids unchanged.
+21. `POST /api/v1/restart {}` and `POST /api/v1/name {"name":"neu"}` (discovery on) both answer `202` with
+    `restart_in_ms == 3000`; the device is back within 30 s.
+22. `GET /api/v1/state` always carries `storage`, and `storage == "ok"` on a healthy device; after filling
+    LittleFS, the next poll reports `write_failed` while RAM state keeps working (D8/§5.12).
+23. Descriptor parity: `min_temp`/`max_temp`/`temp_step`/`modes` and the entity `name`s emitted by the native
+    path equal the literals and names in the MQTT discovery payloads (`c_mqtt.cpp:115-337`), asserted by the
+    entity-id diff test.
+24. Daily planned restart: with `planned_restart` on, the 04:00 reboot produces a `reboot` event and no
+    `offline` alarm, and the poller recovers without human action (B23).
 
 ---
 
@@ -908,6 +968,8 @@ Both implementers test against these. `$T` = a valid token, `$H` = `wohnzimmer.l
 | B20 | fixed 768 B response budget, no truncation | — | 18 |
 | B21 | `DeviceOffline` instead of silence | any mutation | offline test (D2) |
 | B22 | untouched (`/`, `cmd=` parser keeps working) | — | 17 |
+| B23 | `reboot` event on the daily 04:00 restart, no alarm | `subscribe` | 24 |
+| B24 | identity keyed on `device_id`; name is a mutable display field | `list_devices`, `set_name` | 20 |
 
 ---
 
@@ -919,7 +981,7 @@ Ordered, independently assignable. "F" = firmware, "C" = client, "A" = abstracti
 |---|---|---|---|---|
 | T1 | **F: `/api/v1/info` + `/api/v1/state`** in `src/c_native_api.cpp`, state builder shared with `mqttHelper::buildStateJSON`'s field set, revision counter in `Thermostat` | — | F | vectors 1, 3, 17 pass on hardware; `GET /api/state` byte-identical to before |
 | T2 | **F: auth** (`api_token`, constant-time compare, lockout, 401/429) + web-UI token field + `spiffs` keys, `cCONFIG_JSON_SIZE` bump | T1 | F | vectors 2, 15, 16; config survives 10 reboots |
-| T3 | **F: mutations** `/setpoint`, `/mode`, `/hysteresis`, `/calibration` with clamping + 503-on-write-failure | T2 | F | vectors 4–9, 14; MQTT path unaffected in the same image |
+| T3 | **F: mutations** `/setpoint`, `/mode`, `/hysteresis`, `/calibration` with clamping, RAM-apply, 30 min debounce and the `storage` field | T2 | F | vectors 4–9, 14, 22; MQTT path unaffected in the same image |
 | T4 | **F: deferred mutations** `/name`, `/restart`, `/update`, `/outside-temperature` | T3 | F | vectors 10–12; update path still works without a broker session |
 | T5 | **C: HTTP transport** (timeouts, retries, single-flight, JSON parse into `ThermostatState`, typed errors) | T1 | C | vectors 1–14 against the simulator; no socket exception escapes |
 | T6 | **C: poller + cache + events** (jitter, backoff, offline threshold, revision diffs, `reboot` detection) | T5 | C | offline/reboot/push tests; 24 h soak without growing memory |
@@ -929,7 +991,7 @@ Ordered, independently assignable. "F" = firmware, "C" = client, "A" = abstracti
 | T10 | **A: native adapter** (registry, inventory, mDNS, push receiver, mapping §5.4) | T5, T8 | A | interface suite passes against the simulator; shadow-compare mode emits divergence metric |
 | T11 | **M: config switch + factory + fail-fast validation** | T9, T10 | M | vector 20; unknown value refuses to start |
 | T12 | **M: migration** (shadow run, per-device cutover, entity-id diff test, rollback drill) | T11 | M | 7 days broker-free on one device, HA automations + `history_stats` intact, rollback in < 1 min |
-| T13 | **F: phase 2 push** (`notify_url`, coalesced notify, receiver handler) | T4, T10 | F | event latency ≤ 500 ms p95; poll interval can rise to 60 s with no missed transitions |
+| T13 | **F: phase 1 push** (`notify_url`, coalesced notify, receiver handler) — required for event-latency parity (audit §8.5) and therefore a **gate for T12/M3**, not optional | T4, T10 | F | event latency ≤ 500 ms p95; poll interval can rise to 60 s with no missed transitions |
 | T14 | **Hardening (separate)** — auth on `/` and on ArduinoOTA (`setPassword`), token storage story | T2 | F | out of scope here, tracked so it is not forgotten |
 
 Two engineers can run in parallel from day one: **C starts on T7 (simulator) + T5 against §5**, **A starts on
@@ -945,7 +1007,7 @@ time (T11, T12).
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Polling misses a short relay pulse | `history_stats` undercounts heating cycles | push (T13); poll 10 s bounds the loss to one interval |
+| Polling misses a short relay pulse | `history_stats` undercounts heating cycles | push (T13) is a gate before the broker is switched off (M3); until then 10 s polling bounds the loss to one interval |
 | mDNS is unreliable in this LAN (the repo has a history of WiFi/reconnect issues, see the last commits) | devices unresolvable after reboot | inventory supports static IPs; `info` probe; the app logs `unresolvable_host` instead of silently retrying |
 | Token in cleartext `configJSON` + cleartext HTTP | LAN attacker can command heating | IoT VLAN, no port forwarding, remote access via VPN; hardening task T14 |
 | 401 after token rotation | heating control stops silently | `auth_failed` is a distinct, loud state; readiness endpoint surfaces it |
