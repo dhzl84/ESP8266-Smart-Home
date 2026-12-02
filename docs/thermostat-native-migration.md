@@ -11,7 +11,8 @@ Where the design document describes firmware that does not exist yet, this guide
 **this guide describes what the code in this repository actually does today.**
 
 All commands below assume the package is importable: either `pip install -e host` once, or prefix
-`PYTHONPATH=host` as shown.
+`PYTHONPATH=host` as shown. For the automated suite install the test extras once:
+`pip install pytest pytest-asyncio paho-mqtt` (or `pip install -e 'host[mqtt,test]'`).
 
 ---
 

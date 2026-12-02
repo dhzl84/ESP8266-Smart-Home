@@ -70,13 +70,16 @@ raises `UnsupportedCommand` for those while MQTT supports them.
 
 ```sh
 cd host
-python -m pytest
-cd ../native && python -m pytest     # the native client's own suite
+python -m pytest                      # interface contract, both adapters, CLI
+cd ../native && python -m unittest discover -s tests -t .   # the native client itself
+cd .. && python -m pytest tests/e2e   # both transports end to end, no broker needed
 ```
 
 Neither a broker nor a device is needed: `tests/fakes.py` runs an in-process
-broker, and the native adapter is driven against `native/tests/mock_device.py`
-over a real socket. `tests/test_contract.py` runs the same tests against both.
+broker, the native adapter is driven against `native/tests/mock_device.py` over
+a real socket, and `tests/e2e/` starts a simulated ESP8266 plus a minimal MQTT
+3.1.1 broker on loopback. `tests/test_contract.py` runs the same tests against
+both adapters; the e2e suite needs `pytest-asyncio`.
 
 See `../docs/thermostat-backends.md` for the interface contract, both wire
 formats, the configuration reference, the `both`/shadow mode and the limitation
