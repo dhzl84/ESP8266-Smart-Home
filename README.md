@@ -45,7 +45,6 @@ SW built with [PlatformIO](https://platformio.org/) in Visual Studio Code, some 
 | `src/` | firmware sources (thermostat control, MQTT, web server, display, config storage) |
 | `lib/BME280/` | vendored BME280 driver |
 | `home_assistant/` | Home Assistant automation and history-stats templates for these devices |
-| `docs/` | analysis and design notes, e.g. [`docs/thermostat-mqtt-audit.md`](docs/thermostat-mqtt-audit.md) |
 | `build_number.py`, `move_version_file.py` | version header generation during the build (see [Versioning and logging](#versioning-and-logging)) |
 | `compress_firmware.py` | gzip-compresses the OTA image after the build |
 | `config.sh` | generates a dummy `config.h` for CI builds |
@@ -153,10 +152,6 @@ Every five minutes the device fetches the version file, compares it to its own `
 ### General hints
 
 See [my Home Assistant configuration](https://github.com/dhzl84/Home-Assistant-Configuration) for the usage of these devices, and `home_assistant/templates/` for the automation and history-stats templates that go with them.
-
-## Documentation
-
-* [`docs/thermostat-mqtt-audit.md`](docs/thermostat-mqtt-audit.md) - audit of the MQTT integration: topics, payloads, discovery documents and their gaps
 
 ## Hardware
 
