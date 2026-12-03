@@ -151,7 +151,7 @@ Every five minutes the device fetches the version file, compares it to its own `
 
 ### General hints
 
-See [my Home Assistant configuration](https://github.com/dhzl84/Home-Assistant-Configuration) for the usage of these devices, and `home_assistant/templates/` for the automation and history-stats templates that go with them.
+The device is meant to be used from Home Assistant; `home_assistant/templates/` holds the automation and history-stats templates that go with these devices.
 
 ## Hardware
 
