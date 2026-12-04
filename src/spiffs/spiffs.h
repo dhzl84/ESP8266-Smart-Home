@@ -19,4 +19,16 @@ void logSpiffsInit(void);
 void logSpiffsReload(void);
 void logSpiffsSave(uint8_t level);
 
+/**
+ * Lädt den gespeicherten Log-Level aus LittleFS.
+ * Wird von main.cpp aufgerufen.
+ */
+extern void logLoadLevel(void);
+
+/**
+ * Speichert den aktuellen Runtime-Log-Level zurück in LittleFS.
+ * Wird von main.cpp aufgerufen.
+ */
+extern void logSaveLevel(uint8_t level);
+
 #endif /* SPIFFS_H_ */
