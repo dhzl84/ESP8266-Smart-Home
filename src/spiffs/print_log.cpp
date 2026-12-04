@@ -6,7 +6,7 @@
  * Bei Fehlschlag des FS-Zugriffs wird der Default-Wert verwendet.        */
 
 #include <Arduino.h>
-#include "print_log.h"   /* LOG_ERROR, LOG_WARNING, LOG_INFO, logRuntimeLevel, LogError, LogWarning, LogInfo */
+#include "print_log.h"   /* logRuntimeLevel extern, LogError, LogWarning, LogInfo */
 #include "spiffs/spiffs.h"   /* littlefs_begin(), openLittlefs() — LittleFS-Persistenz für logRuntimeLevel */
 
 /* Pfade unter LittleFS, nicht auf dem SPIFFS-Root (vermeidet Konflikte mit anderen Dateien) */
@@ -17,7 +17,7 @@
 /*===================================================================================================================*/
 
 static bool logLevelLoaded = false;  /* true: wirksam aus LittleFS geladen, false: Default oder Fehler */
-static uint8_t logLevelDefault   = static_cast<uint8_t>(LOG_WARNING);  /* Fallback-Wert bei FS-Fehler */
+static uint8_t logLevelDefault   = static_cast<uint8_t>(1);  /* LOG_WARNING (Fehler bei FS-Fehler) */
 
 /**
  * Lädt den gespeicherten Log-Level aus LittleFS.
@@ -39,7 +39,7 @@ static void logLoadLevel(void) {
   uint8_t level = 0;
   if (f.readBytes(reinterpret_cast<char*>(&level), sizeof(level)) == sizeof(level)) {
     f.close();
-    if (level <= static_cast<uint8_t>(LOG_INFO)) {
+    if (level <= static_cast<uint8_t>(2)) {  /* LOG_INFO */
       logRuntimeLevel = level;
       logLevelLoaded = true;
       LogInfo("print_log_spiffs: loaded runtime log level %u from LittleFS", static_cast<unsigned int>(level));
