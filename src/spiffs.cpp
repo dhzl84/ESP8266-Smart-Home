@@ -314,3 +314,62 @@ String readSpiffs(String file) {
   }
   return fileContent;
 }
+
+/*===================================================================================================================*/
+/* logRuntimeLevel persistence — log level survives a reboot, written to the same JSON document */
+/*===================================================================================================================*/
+
+#define LOG_LEVEL_FILE "/log_level.dat"
+
+static uint8_t _loggedRuntimeLevel = 0U;  /* true once we know the runtime level is persisted */
+
+/**
+ * Lädt den gespeicherten Log-Level aus LittleFS.
+ * Die Datei enthält nur eine Zahl (0..2). Wenn die Datei fehlt, wird LOG_WARNING verwendet.
+ */
+void logLoadLevel(void) {
+  File f = FileSystem.open(LOG_LEVEL_FILE, "r");
+  if (f) {
+    uint8_t level = 0U;
+    if (f.readBytes(reinterpret_cast<char*>(&level), sizeof(level)) == sizeof(level)) {
+      /* Clamp auf gültigen Bereich */
+      if (level < static_cast<uint8_t>(LOG_ERROR)) {
+        level = static_cast<uint8_t>(LOG_ERROR);
+      } else if (level > static_cast<uint8_t>(LOG_INFO)) {
+        level = static_cast<uint8_t>(LOG_INFO);
+      }
+      _loggedRuntimeLevel = level;
+    }
+    f.close();
+  }
+
+  /* Falls die Datei fehlt oder der Wert ungültig ist, den Default verwenden */
+  if (_loggedRuntimeLevel == 0U) {
+    _loggedRuntimeLevel = static_cast<uint8_t>(LOG_WARNING);
+  }
+}
+
+/**
+ * Speichert den aktuellen Runtime-Log-Level in LittleFS.
+ * Der Wert wird sofort zurückgeladen, damit er beim nächsten Neustart greift.
+ */
+void logSaveLevel(uint8_t level) {
+  /* Clamp auf gültigen Bereich */
+  if (level < static_cast<uint8_t>(LOG_ERROR)) {
+    level = static_cast<uint8_t>(LOG_ERROR);
+  } else if (level > static_cast<uint8_t>(LOG_INFO)) {
+    level = static_cast<uint8_t>(LOG_INFO);
+  }
+
+  File f = FileSystem.open(LOG_LEVEL_FILE, "w");
+  if (!f) {
+    LogInfo("Failed to open %s for writing", LOG_LEVEL_FILE);
+    return;
+  }
+  f.write(reinterpret_cast<const char*>(&level), sizeof(level));
+  f.close();
+  delay(1);  // let the UART/WiFi interrupt work after LittleFS access
+
+  /* Sofort den neuen Wert übernehmen */
+  _loggedRuntimeLevel = level;
+}
