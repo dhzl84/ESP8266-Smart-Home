@@ -14,4 +14,9 @@ static inline File openLittlefs(const char* path, const char* mode) {
   return LittleFS.open(path, mode);
 }
 
+/* Persistenz-API für logRuntimeLevel — wird in print_log.cpp implementiert */
+void logSpiffsInit(void);
+void logSpiffsReload(void);
+void logSpiffsSave(uint8_t level);
+
 #endif /* SPIFFS_H_ */
