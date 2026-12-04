@@ -1,0 +1,40 @@
+# ESP8266-Smart-Home clang-tidy configuration
+# Integrates with CI as a hard gate alongside cpplint.
+
+[build]
+CheckFlags = -Werror
+HeaderFilterRegex = src/.*\.hpp
+CompileCommandFormat = {directory}:{flags}
+
+[analyzer]
+AnalyzePCHDefinitions = true
+CheckAllConfiguration = true
+CacheDuration = 15m
+CrossModuleInlinesOnly = false
+EnableCallFlow = false
+EnableChecks = all
+FailureSeverity = warning
+FormatStyle = llvm-clang
+HeaderFilterRegex = \.h(pp)?$
+IgnoreAspects = virtualCalls,containerContainsNonConstElement
+Kind = performance,portability,bugportability
+LimitVirtualInterfaces = true
+MaxTemplateDepth = 10
+ModulesUsePCH = false
+NumThreads = 4
+OptimizePerformance = true
+OutputFormat = json
+RecursionDepth = 7
+ShowProgress = false
+SuppressWarnings = *,-*,-cppcoreguidelines-*,*-google-readability-camel-case,*-google-build-using-correct-header,*-hicpp-uppercase-type-check,modernize-use-trailing-return-type
+
+[analyzer-exported-checks]
+clang-analyzer-core.* = warn
+clang-analyzer-deprecated.* = warn
+clang-analyzer-unix.* = warn
+clang-analyzer-security.* = warn
+clang-diagnostic.* = warn
+cppcoreguidelines-*.Rule = warn
+google-build-using-correct-header.Rule = warn
+hicpp-uppercase-type-check.Rule = warn
+modernize-use-trailing-return-type.Rule = warn
