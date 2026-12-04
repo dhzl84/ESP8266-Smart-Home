@@ -22,7 +22,7 @@
 /* includes                                                                                                   */
 /*===================================================================================================================*/
 #include "website.h"
-#include "print_log.h"  /* last include: renames the identifier Serial to the console capture tee, see print_log.h */
+#include "print_log.h"
 #include <inttypes.h>   /* PRIu32 / PRId32 for the page's format rows */
 
 /*===================================================================================================================*/
@@ -226,9 +226,7 @@ static String htmlPageBuffered;
 #define HTML_ROW_BUF_SIZE 400  /* worst row: update_server_address with a 255 char configured address */
 
 static void htmlRowTruncated(const char* key) {
-  logSetLevel(LOG_WARNING);   /* level 0: a row the page could not send whole, in every build */
-  Serial.print("HTML row truncated: ");
-  Serial.println(key);
+  LogWarning("HTML row truncated: %s", key);
 }
 
 /* Send one chunk. The buffer may be a flash literal or a RAM stack buffer; the core picks
@@ -518,10 +516,7 @@ void htmlStreamPage(void) {
   htmlPageBuffered = String();  /* buffer the whole page, sent with webServer.send() below */
   #else
   if (webServer.chunkedResponseModeStart(200, "text/html") == false) {
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Client speaks HTTP/1.0, chunked page not sent");
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("Client speaks HTTP/1.0, chunked page not sent");
     return;
   }
   #endif
@@ -654,23 +649,17 @@ void htmlStreamPage(void) {
   HTML_SEND_FLASH("</details>\n");
 
   /* CONSOLE LOG LEVEL: the runtime verbosity of the window right below, and the button that empties it. The
-     level is not persisted: the next boot starts at LOG_WARNING again. Info only exists where the image
-     compiled it in, so a release build does not offer it. The form is 'live', so neither press reloads the
+     level is not persisted: the next boot starts at LOG_WARNING again. The form is 'live', so neither press reloads the
      page: the tab posts, then polls and repaints the console window. */
   HTML_SEND_FLASH("<section class='card'><div class='label'>Console log level</div>");
   HTML_SEND_FLASH("<form method='POST' action='/' autocomplete='off' class='live'>");
   HTML_SEND_FLASH("<div class='field'><div class='row'><select name='LogLevel' aria-label='Console log level'>");
   htmlSendTextPtr(logRuntimeLevel == LOG_ERROR ? "<option value='0' selected>Errors</option>" : "<option value='0'>Errors</option>");
   htmlSendTextPtr(logRuntimeLevel == LOG_WARNING ? "<option value='1' selected>Warnings</option>" : "<option value='1'>Warnings</option>");
-  #if LOG_LEVEL_BUILD >= 2
   htmlSendTextPtr(logRuntimeLevel == LOG_INFO ? "<option value='2' selected>Info</option>" : "<option value='2'>Info</option>");
-  #endif
   HTML_SEND_FLASH("</select><input type='submit' value='Set Log Level'>");
   HTML_SEND_FLASH("<button type='submit' name='cmd' value='console_clear:1' class='plain'>Clear Log</button></div></div>");
-  #if LOG_LEVEL_BUILD < 2
-  HTML_SEND_FLASH("<div class='sub'>Info is compiled into debug builds only.</div>");
-  #endif
-  htmlSendText(htmlFormClose);
+    htmlSendText(htmlFormClose);
   HTML_SEND_FLASH("</section>\n");
 
   htmlWindowConsole();  /* the captured console output, see htmlWindowConsole() above */
@@ -694,22 +683,11 @@ void htmlStreamPage(void) {
   htmlSendChunk("", 0);  /* zero length chunk closes the chunked response */
   #endif
 
-  #if LOG_LEVEL_BUILD >= 2
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  /* Serial.print() keeps the deep frames small; Serial.printf() allocates a 128 byte
-     local buffer inside Print::vprintf in the cont stack that runs loop() */
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.print("HTML page bytes streamed: ");
-  Serial.println(htmlPageBytes);
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.print("  Free Heap: ");
-  Serial.println(ESP.getFreeHeap());
+  LogInfo("HTML page bytes streamed: %u", static_cast<unsigned int>(htmlPageBytes));
+  LogInfo("  Free Heap: %u", static_cast<unsigned int>(ESP.getFreeHeap()));
   #if CFG_BOARD_ESP8266
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.print("  Free ContStack at page build: ");   /* ESP8266 only, the ESP32 core has no cont stack */
-  Serial.println(ESP.getFreeContStack());
+  LogInfo("  Free ContStack at page build: %u", static_cast<unsigned int>(ESP.getFreeContStack()));  /* ESP8266 only */
   #endif
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
 }
 
 /* JSON the live update pulls: the same numbers the cards show. A value the sensor could not deliver is null, the
