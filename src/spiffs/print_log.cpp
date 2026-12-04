@@ -24,7 +24,7 @@ static uint8_t logLevelDefault   = LOG_WARNING;  /* Fallback-Wert bei FS-Fehler 
  * Wenn die Datei nicht existiert oder ein Schreibfehler auftritt, wird der Default zurückgeladen.
  */
 static void logLoadLevel(void) {
-  if (!littlefs_begin(true)) {
+  if (!littlefs_begin()) {
     LogError("print_log_spiffs: LittleFS.begin() failed");
     return;
   }
@@ -59,7 +59,7 @@ static void logLoadLevel(void) {
  * Bei Fehlschlag wird ein Warnlog gesendet, aber keine Fehlermeldung ausgegeben.
  */
 static void logSaveLevel(uint8_t level) {
-  if (!littlefs_begin(true)) {
+  if (!littlefs_begin()) {
     LogError("print_log_spiffs: LittleFS.begin() failed (save)");
     return;
   }

@@ -4,9 +4,9 @@
 #include <Arduino.h>
 #include <LittleFS.h>
 
-/* Wrapper-Funktor für LittleFS.begin() — nutzt den globalen LittleFS.begin() aus <Arduino.h> */
-static inline bool littlefs_begin(bool format = false) {
-  return LittleFS.begin(format);
+/* Wrapper-Funktor für LittleFS.begin() — nutzt den globalen LittleFS.begin() ohne Argumente */
+static inline bool littlefs_begin(void) {
+  return LittleFS.begin();
 }
 
 /* Öffnet eine Datei im globalen File-Objekt des Arduino-Frameworks */
