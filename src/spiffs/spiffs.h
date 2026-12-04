@@ -2,7 +2,7 @@
 #define SPIFFS_H_
 
 #include <Arduino.h>
-#include <LittleFS.h>
+#include <SPIFFS.h>  /* FS.begin(), File, FS.remove() */
 
 /* Wrapper-Funktor für LittleFS.begin() — nutzt den globalen FS.begin() aus <Arduino.h> */
 static inline bool littlefs_begin(bool format = false) {
