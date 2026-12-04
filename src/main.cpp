@@ -16,6 +16,7 @@
 #include "time.h"
 #include "website.h"      /* the page module: htmlStreamPage() and the page resources live in website.cpp */
 #include "print_log.h"
+#include "spiffs/spiffs.h"   /* littlefs_begin(), openLittlefs() — LittleFS-Persistenz für logRuntimeLevel */
 
 /*===================================================================================================================*/
 /* GPIO config */
@@ -252,6 +253,7 @@ void setup() {
 
   Wire.begin(SDA_PIN, SCL_PIN);   /* needed for I²C communication with display and BME280 */
   FS_INIT();                  /* read stuff from FileSystem */
+  logLoadLevel();             /* load runtime log level from LittleFS (first thing after FS is ready) */
   myConfig.binary_version_address.concat(myConfig.update_server_address);
   myConfig.binary_version_address.concat("/version");
   myConfig.binary_address.concat(myConfig.update_server_address);
@@ -1240,7 +1242,7 @@ void mqttPubState(void) {
 
 
 /* Runtime verbosity of the console window: 0 = errors, 1 = warnings, 2 = info. The dropdown of the web page
-   and the log_level command both land here, so both clamp the same way: Nothing is persisted, the next boot starts at LOG_WARNING again. */
+   and the log_level command both land here, so both clamp the same way: values are persisted to LittleFS now. */
 static void applyRuntimeLogLevel(int16_t requested) {
   if (requested < 0) {
     requested = 0;
@@ -1249,6 +1251,9 @@ static void applyRuntimeLogLevel(int16_t requested) {
   }
   logRuntimeLevel = static_cast<uint8_t>(requested);
   LogInfo("Runtime log level set to %u", static_cast<unsigned int>(logRuntimeLevel));
+
+  /* Persist the new runtime level back to LittleFS */
+  logSaveLevel(static_cast<uint8_t>(logRuntimeLevel));
 }
 
 /*===================================================================================================================*/

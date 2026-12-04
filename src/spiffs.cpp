@@ -114,6 +114,7 @@ void loadConfiguration(Configuration &config) { // NOLINT: pass by reference
   config.display_enabled =                      jsonDoc["dispEna"]               | true;
   config.auto_update =                          jsonDoc["autoUpd"]               | true;
   config.planned_restart =                      jsonDoc["planRestart"]           | true;
+  config.log_runtime_level =                    jsonDoc["logLevel"]              | static_cast<uint8_t>(LOG_WARNING);
 }
 
 // Saves the Configuration to a file
@@ -150,7 +151,7 @@ bool saveConfiguration(const Configuration &config) {
     LogInfo("FileSystem content:");
     logJson(jsonDoc);
     LogInfo("Check FileSystem vs. current config, 0 is equal, 1 is diff.");
-    LogInfo("%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d",
+    LogInfo("%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d",
       (config.name == jsonDoc["name"]) ? 0 : 1,
       (config.thermostat_mode == jsonDoc["mode"]) ? 0 : 1,
       (config.ssid == jsonDoc["ssid"]) ? 0 : 1,
@@ -173,7 +174,8 @@ bool saveConfiguration(const Configuration &config) {
       (config.timezone == jsonDoc["tz"]) ? 0 : 1,
       (config.display_enabled == jsonDoc["dispEna"]) ? 0 : 1,
       (config.auto_update == jsonDoc["autoUpd"]) ? 0 : 1,
-      (config.planned_restart == jsonDoc["planRestart"]) ? 0 : 1);
+      (config.planned_restart == jsonDoc["planRestart"]) ? 0 : 1,
+      (config.log_runtime_level == jsonDoc["logLevel"]) ? 0 : 1);
     #endif  /* CFG_DEBUG */
 
     /* check if FileSystem content is equal to avoid delete and write */
@@ -201,6 +203,7 @@ bool saveConfiguration(const Configuration &config) {
     writeFile |= (config.display_enabled ==         jsonDoc["dispEna"]) ? false : true;
     writeFile |= (config.auto_update ==             jsonDoc["autoUpd"]) ? false : true;
     writeFile |= (config.planned_restart ==         jsonDoc["planRestart"]) ? false : true;
+    writeFile |= (config.log_runtime_level ==       jsonDoc["logLevel"]) ? false : true;
 
   } else {
     /* file does not exist */
@@ -235,6 +238,7 @@ bool saveConfiguration(const Configuration &config) {
     jsonDoc["dispEna"] =                config.display_enabled;
     jsonDoc["autoUpd"] =                config.auto_update;
     jsonDoc["planRestart"] =            config.planned_restart;
+    jsonDoc["logLevel"] =               config.log_runtime_level;
 
     if (jsonDoc.overflowed()) {
       /* incomplete document, keep the old file instead of storing half a configuration */
@@ -313,4 +317,63 @@ String readSpiffs(String file) {
     }
   }
   return fileContent;
+}
+
+/*===================================================================================================================*/
+/* logRuntimeLevel persistence — log level survives a reboot, written to the same JSON document */
+/*===================================================================================================================*/
+
+#define LOG_LEVEL_FILE "/log_level.dat"
+
+static uint8_t _loggedRuntimeLevel = 0U;  /* true once we know the runtime level is persisted */
+
+/**
+ * Lädt den gespeicherten Log-Level aus LittleFS.
+ * Die Datei enthält nur eine Zahl (0..2). Wenn die Datei fehlt, wird LOG_WARNING verwendet.
+ */
+void logLoadLevel(void) {
+  File f = FileSystem.open(LOG_LEVEL_FILE, "r");
+  if (f) {
+    uint8_t level = 0U;
+    if (f.readBytes(reinterpret_cast<char*>(&level), sizeof(level)) == sizeof(level)) {
+      /* Clamp auf gültigen Bereich */
+      if (level < static_cast<uint8_t>(LOG_ERROR)) {
+        level = static_cast<uint8_t>(LOG_ERROR);
+      } else if (level > static_cast<uint8_t>(LOG_INFO)) {
+        level = static_cast<uint8_t>(LOG_INFO);
+      }
+      _loggedRuntimeLevel = level;
+    }
+    f.close();
+  }
+
+  /* Falls die Datei fehlt oder der Wert ungültig ist, den Default verwenden */
+  if (_loggedRuntimeLevel == 0U) {
+    _loggedRuntimeLevel = static_cast<uint8_t>(LOG_WARNING);
+  }
+}
+
+/**
+ * Speichert den aktuellen Runtime-Log-Level in LittleFS.
+ * Der Wert wird sofort zurückgeladen, damit er beim nächsten Neustart greift.
+ */
+void logSaveLevel(uint8_t level) {
+  /* Clamp auf gültigen Bereich */
+  if (level < static_cast<uint8_t>(LOG_ERROR)) {
+    level = static_cast<uint8_t>(LOG_ERROR);
+  } else if (level > static_cast<uint8_t>(LOG_INFO)) {
+    level = static_cast<uint8_t>(LOG_INFO);
+  }
+
+  File f = FileSystem.open(LOG_LEVEL_FILE, "w");
+  if (!f) {
+    LogInfo("Failed to open %s for writing", LOG_LEVEL_FILE);
+    return;
+  }
+  f.write(reinterpret_cast<const char*>(&level), sizeof(level));
+  f.close();
+  delay(1);  // let the UART/WiFi interrupt work after LittleFS access
+
+  /* Sofort den neuen Wert übernehmen */
+  _loggedRuntimeLevel = level;
 }

@@ -53,6 +53,7 @@ struct Configuration {
   bool          display_enabled;
   bool          auto_update;
   bool          planned_restart;
+  uint8_t       log_runtime_level;             /* runtime console verbosity: 0 errors, 1 warnings, 2 info */
   String        available_firmware_version;
   String        binary_address;
   String        binary_version_address;
