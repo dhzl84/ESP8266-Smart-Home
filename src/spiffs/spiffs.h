@@ -5,7 +5,7 @@
 #include <LittleFS.h>
 
 /* Wrapper-Funktor für LittleFS.begin() — nutzt den globalen LittleFS.begin() ohne Argumente */
-static inline bool littlefs_begin(void) {
+static inline bool littlefs_begin_noarg(void) {
   return LittleFS.begin();
 }
 
