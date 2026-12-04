@@ -4,10 +4,12 @@
 #include <Arduino.h>
 #include "print_log.h"
 
-/* Wrapper um LittleFS.begin() — nutzt den globalen FS.begin() aus <Arduino.h> */
+/* Wrapper-Funktor für LittleFS-Persistenz */
 bool littlefs_begin(bool format = false);
-
-/* Öffnet eine Datei im globalen File-Objekt des Arduino-Frameworks */
 File openLittlefs(const char* path, const char* mode);
+
+/* Persistenz-API für logRuntimeLevel */
+void logLoadLevel(void);
+void logSaveLevel(uint8_t level);
 
 #endif /* SPIFFS_H_ */
