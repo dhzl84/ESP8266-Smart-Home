@@ -6,8 +6,12 @@
  * Bei Fehlschlag des FS-Zugriffs wird der Default-Wert verwendet.        */
 
 #include <Arduino.h>
-#include <LittleFS.h>
 #include "print_log.h"   /* LOG_ERROR, LOG_WARNING, LOG_INFO, logRuntimeLevel, LogError, LogWarning, LogInfo */
+
+/* Wrapper um LittleFS.begin() ohne Argumente (der globalen FS::begin()-Variante) */
+static bool littlefs_begin(bool format = false) {
+  return FS.begin(format);
+}
 
 /* Pfade unter LittleFS, nicht auf dem SPIFFS-Root (vermeidet Konflikte mit anderen Dateien) */
 #define LOG_LEVEL_FILE "/log_runtime_level.dat"
@@ -24,12 +28,12 @@ static uint8_t logLevelDefault   = LOG_WARNING;  /* Fallback-Wert bei FS-Fehler 
  * Wenn die Datei nicht existiert oder ein Schreibfehler auftritt, wird der Default zurückgeladen.
  */
 static void logLoadLevel(void) {
-  if (!LittleFS.begin(true)) {
+  if (!littlefs_begin(true)) {
     LogError("print_log_spiffs: LittleFS.begin() failed");
     return;
   }
 
-  File f = LittleFS.open(LOG_LEVEL_FILE, "r");
+  File f = FS.open(LOG_LEVEL_FILE, "r");
   if (!f) {
     /* Datei nicht gefunden — Default verwenden */
     logLevelLoaded = false;
@@ -59,12 +63,12 @@ static void logLoadLevel(void) {
  * Bei Fehlschlag wird ein Warnlog gesendet, aber keine Fehlermeldung ausgegeben.
  */
 static void logSaveLevel(uint8_t level) {
-  if (!LittleFS.begin(true)) {
+  if (!littlefs_begin(true)) {
     LogError("print_log_spiffs: LittleFS.begin() failed (save)");
     return;
   }
 
-  File f = LittleFS.open(LOG_LEVEL_FILE, "w");
+  File f = FS.open(LOG_LEVEL_FILE, "w");
   if (!f) {
     LogWarning("print_log_spiffs: failed to open %s for writing", LOG_LEVEL_FILE);
     return;

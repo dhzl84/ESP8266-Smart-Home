@@ -63,6 +63,9 @@ extern uint8_t logRuntimeLevel;  /* highest level that is written, defaults to L
 
 void logPrintf(uint8_t level, PGM_P format, ...) __attribute__((format(printf, 2, 3)));
 
+/* LittleFS wrapper für print_log_spiffs */
+bool littlefs_begin(bool format = false);
+
 #define LogError(format, ...)   logPrintf(LOG_ERROR,   PSTR(format), ##__VA_ARGS__)
 #define LogWarning(format, ...) logPrintf(LOG_WARNING, PSTR(format), ##__VA_ARGS__)
 #define LogInfo(format, ...)    logPrintf(LOG_INFO,    PSTR(format), ##__VA_ARGS__)
