@@ -1,8 +1,6 @@
 #include "main.h"
 #include "print_log.h"
 
-#include "print_log.h"  /* last include: renames the identifier Serial to the console capture tee, see print_log.h */
-
 float    intToFloat(int16_t intValue)         { return (static_cast<float>(intValue/10.0f)); }
 int16_t  floatToInt(float floatValue)         { return (static_cast<int16_t>(floatValue * 10)); }
 String boolToStringOnOff(bool boolean)        { return (boolean == true ? "on" : "off"); }
@@ -135,20 +133,13 @@ bool splitSensorDataString(String sensorCalib, int16_t *offset, int16_t *factor)
       *factor = factorPart.toInt();
     }
   } else {
-    logSetLevel(LOG_WARNING);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Malformed sensor calibration string >> calibration update denied");
+    LogWarning("Malformed sensor calibration string >> calibration update denied");
   }
 
-  #if LOG_LEVEL_BUILD >= 2
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("Delimiter: " + delimiter);
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("Position of delimiter: " + String(pos));
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("Offset: " + String(*offset));
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("Factor: " + String(*factor));
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
+  LogInfo("Delimiter: %s", delimiter.c_str());
+  LogInfo("Position of delimiter: %u", static_cast<unsigned int>(pos));
+  LogInfo("Offset: %d", *offset);
+  LogInfo("Factor: %d", *factor);
   return ret;
 }
 
@@ -164,10 +155,7 @@ String millisFormatted(void) {
   uint16_t s = t % 60;
 
   (void) snprintf(char_buffer, sizeof(char_buffer), "%uT %02u:%02u:%02u", d, h, m, s);
-  #if LOG_LEVEL_BUILD >= 2
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println(char_buffer);
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
+  LogInfo("%s", char_buffer);
 
   return String(char_buffer);
 }
@@ -220,8 +208,7 @@ bool splitHtmlCommand(String sInput, String *key, String *value) {
     *key = (sInput.substring(0, pos));
     *value = (sInput.substring(pos+1));
   } else {
-    logSetLevel(LOG_WARNING);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Malformed HTML Command string");
+    LogWarning("Malformed HTML Command string");
   }
   return ret;
 }
@@ -240,31 +227,27 @@ String getEspChipId(void) {
 
 #if CFG_BOARD_ESP32
 void listDir(fs::FS &fs, const char * dirname, uint8_t levels) {  // NOLINT
-  Serial.printf("Listing directory: %s\r\n", dirname);
+  LogInfo("Listing directory: %s", dirname);
 
   File root = fs.open(dirname);
   if (!root) {
-    Serial.println("- failed to open directory");
+    LogInfo("- failed to open directory");
     return;
   }
   if (!root.isDirectory()) {
-    Serial.println(" - not a directory");
+    LogInfo(" - not a directory");
     return;
   }
 
   File file = root.openNextFile();
   while (file == true) {
     if (file.isDirectory()) {
-      Serial.print("  DIR : ");
-      Serial.println(file.name());
+      LogInfo("  DIR : %s", file.name());
       if (levels) {
         listDir(fs, file.name(), levels -1);
       }
     } else {
-      Serial.print("  FILE: ");
-      Serial.print(file.name());
-      Serial.print("\tSIZE: ");
-      Serial.println(file.size());
+      LogInfo("  FILE: %s\tSIZE: %u", file.name(), static_cast<unsigned int>(file.size()));
     }
     file = root.openNextFile();
   }
@@ -337,9 +320,9 @@ void DiffTime::set_time_end(void) {
     time_duration_mean_buffer_ = 0;
     time_count_ = 0;
     #ifdef CFG_DEBUG_RUNTIME
-    Serial.println("Duration (last 1000): " + String(static_cast<float>(time_duration_mean_)) + " ms");
-    Serial.println("Duration min: " + String(time_duration_min_) + " ms");
-    Serial.println("Duration max: " + String(time_duration_max_) + " ms");
+    LogInfo("Duration (last 1000): %.2f ms", static_cast<float>(time_duration_mean_));
+    LogInfo("Duration min: %u ms", static_cast<unsigned int>(time_duration_min_));
+    LogInfo("Duration max: %u ms", static_cast<unsigned int>(time_duration_max_));
     #endif /* CFG_DEBUG */
   }
 }

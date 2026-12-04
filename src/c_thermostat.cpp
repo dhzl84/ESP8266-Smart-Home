@@ -1,8 +1,6 @@
 #include "c_thermostat.h"
 #include "print_log.h"
 
-#include "print_log.h"  /* last include: renames the identifier Serial to the console capture tee, see print_log.h */
-
 /* target_temperature_ : initial value if setup() is not called; resolution is 0.1 C */
 /* new_data_ : flag to indicate new data to be displayed and transmitted vai MQTT */
 /* relay_gpio_ : relay GPIO if setup() is not called */
@@ -88,14 +86,12 @@ void Thermostat::loop(void) {
       if (filtered_temperature_ <= static_cast<int16_t>(target_temperature_ - thermostat_hysteresis_low_ )) {  /* check if measured temperature is lower than heating target */
         if (actual_state_ == TH_OFF) {  /* switch on heating if target temperature is higher than measured temperature */
           setActualState(TH_HEAT);
-          logSetLevel(LOG_INFO);   /* level 0: the relay state the room feels, in every build */
-          Serial.println("[Thermostat] heating");
+          LogInfo("[Thermostat] heating");
         }
       } else if (filtered_temperature_ >= static_cast<int16_t>(target_temperature_ + thermostat_hysteresis_high_)) {  /* check if measured temperature is higher than heating target */
         if (actual_state_ == TH_HEAT) {  /* switch off heating if target temperature is lower than measured temperature */
           setActualState(TH_OFF);
-          logSetLevel(LOG_INFO);   /* level 0: the relay state the room feels, in every build */
-          Serial.println("[Thermostat] not heating");
+          LogInfo("[Thermostat] not heating");
         }
       } else {
         /* remain in current heating state if temperatures are equal */
@@ -255,7 +251,7 @@ void Thermostat::setCurrentTemperature(int16_t value) {
 
 #if CFG_DEBUG_SELECTION_SORT
   for (auto val : temperature_value_queue_) {
-    Serial.printf("[Thermostat] Value: %i\n", val);
+    LogInfo("[Thermostat] Value: %i", val);
   }
 #endif  // CFG_DEBUG_SELECTION_SORT
 
@@ -263,7 +259,7 @@ void Thermostat::setCurrentTemperature(int16_t value) {
 
 #if CFG_DEBUG_SELECTION_SORT
   for (int16_t i = 0; i < CFG_TEMP_SENSOR_FILTER_QUEUE_SIZE; i++) {
-    Serial.printf("[Thermostat] Sorted Value: %i\n", sorted_temperature_value_queue[i]);
+    LogInfo("[Thermostat] Sorted Value: %i", sorted_temperature_value_queue[i]);
   }
 #endif  // CFG_DEBUG_SELECTION_SORT
 
@@ -273,7 +269,7 @@ void Thermostat::setCurrentTemperature(int16_t value) {
     for (int16_t i = start_averaging_; i < stop_averaging_; i++) {
       tempValue += static_cast<float>(sorted_temperature_value_queue[i]);
 #if CFG_DEBUG_SELECTION_SORT
-      Serial.printf("[Thermostat] Use Value: %i from index %i\n", sorted_temperature_value_queue[i], i);
+      LogInfo("[Thermostat] Use Value: %i from index %i", sorted_temperature_value_queue[i], i);
 #endif  // CFG_DEBUG_SELECTION_SORT
     }
     tempValue = (tempValue / static_cast<float>(filter_size_));
@@ -307,7 +303,7 @@ void Thermostat::setCurrentHumidity(int16_t value) {
 
 #if CFG_DEBUG_SELECTION_SORT
   for (auto val : humidity_value_queue_) {
-    Serial.printf("[Thermostat] Humidity Value: %i\n", val);
+    LogInfo("[Thermostat] Humidity Value: %i", val);
   }
 #endif  // CFG_DEBUG_SELECTION_SORT
 
@@ -315,7 +311,7 @@ void Thermostat::setCurrentHumidity(int16_t value) {
 
 #if CFG_DEBUG_SELECTION_SORT
   for (int16_t i = 0; i < CFG_TEMP_SENSOR_FILTER_QUEUE_SIZE; i++) {
-    Serial.printf("[Thermostat] Sorted Humidity Value: %i\n", sorted_humidity_value_queue[i]);
+    LogInfo("[Thermostat] Sorted Humidity Value: %i", sorted_humidity_value_queue[i]);
   }
 #endif  // CFG_DEBUG_SELECTION_SORT
 
@@ -325,7 +321,7 @@ void Thermostat::setCurrentHumidity(int16_t value) {
     for (int16_t i = start_averaging_; i < stop_averaging_; i++) {
       humidValue += static_cast<float>(sorted_humidity_value_queue[i]);
 #if CFG_DEBUG_SELECTION_SORT
-      Serial.printf("[Thermostat] Use Humidity Value: %i from index %i\n", sorted_humidity_value_queue[i], i);
+      LogInfo("[Thermostat] Use Humidity Value: %i from index %i", sorted_humidity_value_queue[i], i);
 #endif  // CFG_DEBUG_SELECTION_SORT
     }
     humidValue = (humidValue / static_cast<float>(filter_size_));
@@ -343,7 +339,7 @@ void Thermostat::setCurrentHumidity(int16_t value) {
 void Thermostat::setLastSensorReadFailed(bool value) {
   /* filter sensor read failure here to avoid switching back and forth for single failure events */
   if (value == true) {
-    if (sensor_failure_counter_ < INT8_MAX) {
+    if (sensor_failure_counter_ < sensor_error_threshold_) {
       sensor_failure_counter_++;
     }
   } else {

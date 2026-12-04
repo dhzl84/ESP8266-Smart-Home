@@ -15,7 +15,7 @@
 #include <Bounce2.h>
 #include "time.h"
 #include "website.h"      /* the page module: htmlStreamPage() and the page resources live in website.cpp */
-#include "print_log.h"  /* last include: renames the identifier Serial to the console capture tee, see print_log.h */
+#include "print_log.h"
 
 /*===================================================================================================================*/
 /* GPIO config */
@@ -233,34 +233,22 @@ char time_buffer[6] = "00:00";  /* hold the current time in format "%H:%M" */
 /*===================================================================================================================*/
 void setup() {
   #ifdef CFG_DEBUG
-  Serial.begin(115200);   /* the UART: only a debug build drives the console stream, see LOG_TO_CONSOLE */
+  Serial.begin(115200);   /* the UART: only a debug build drives it */
   #endif
-  #if LOG_LEVEL_BUILD >= 2
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("SETUP STARTED");
+  LogInfo("SETUP STARTED");
   #if CFG_BOARD_ESP8266
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.printf("Vcc: %f\n", (ESP.getVcc() / 1000.0f));
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.printf("Reset Reason: %s\n", ESP.getResetReason().c_str());
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.printf("Flash Size: %d\n", ESP.getFlashChipRealSize());
+  LogInfo("Vcc: %f", (ESP.getVcc() / 1000.0f));
+  LogInfo("Reset Reason: %s", ESP.getResetReason().c_str());
+  LogInfo("Flash Size: %u", static_cast<unsigned int>(ESP.getFlashChipRealSize()));
   #elif CFG_BOARD_ESP32
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("CPU Frequency: " + String(ESP.getCpuFreqMHz()));
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("CPU 0 reset reason: " + getEspResetReason(rtc_get_reset_reason(0)));
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("CPU 1 reset reason: " + getEspResetReason(rtc_get_reset_reason(1)));
+  LogInfo("CPU Frequency: %u", static_cast<unsigned int>(ESP.getCpuFreqMHz()));
+  LogInfo("CPU 0 reset reason: %s", getEspResetReason(rtc_get_reset_reason(0)).c_str());
+  LogInfo("CPU 1 reset reason: %s", getEspResetReason(rtc_get_reset_reason(1)).c_str());
   #else
   #endif
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("Sketch Size: " + String(ESP.getSketchSize()));
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("Free for Sketch: " + String(ESP.getFreeSketchSpace()));
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("Free Heap: " + String(ESP.getFreeHeap()));
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
+  LogInfo("Sketch Size: %u", static_cast<unsigned int>(ESP.getSketchSize()));
+  LogInfo("Free for Sketch: %u", static_cast<unsigned int>(ESP.getFreeSketchSpace()));
+  LogInfo("Free Heap: %u", static_cast<unsigned int>(ESP.getFreeHeap()));
 
   Wire.begin(SDA_PIN, SCL_PIN);   /* needed for I²C communication with display and BME280 */
   FS_INIT();                  /* read stuff from FileSystem */
@@ -268,14 +256,8 @@ void setup() {
   myConfig.binary_version_address.concat("/version");
   myConfig.binary_address.concat(myConfig.update_server_address);
   myConfig.binary_address.concat("/firmware.bin");
-  #if LOG_LEVEL_BUILD >= 2
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.print("Update binary address: ");
-  Serial.println(myConfig.binary_address);
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.print("Update version file address: ");
-  Serial.println(myConfig.binary_version_address);
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
+  LogInfo("Update binary address: %s", myConfig.binary_address.c_str());
+  LogInfo("Update version file address: %s", myConfig.binary_version_address.c_str());
 
   GPIO_CONFIG();                  /* configure GPIOs */
 
@@ -292,10 +274,7 @@ void setup() {
   NTP();           /* acquire time */
   OTA_INIT();      /* init over the air update */
   MQTT_CONNECT();  /* connect to MQTT host and build subscriptions, must be called after FS_INIT()*/
-  #if LOG_LEVEL_BUILD >= 2
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.printf("MQTT Server IP: %s\n", myConfig.mqtt_host);
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
+  LogInfo("MQTT Server IP: %s", myConfig.mqtt_host);
   MDNS.begin(myConfig.name);
   configTzTime(myConfig.timezone, NTP_SERVER_1, NTP_SERVER_2, NTP_SERVER_3);  /* init network time protocol, must be called after WIFI_CONNECT() and FS_INIT() */
   webServer.begin();
@@ -320,10 +299,7 @@ void setup() {
   }
 
   SENSOR_MAIN();  /* acquire first sensor data before staring loop() to avoid false value reporting due to current temperature, etc. being the init value until first sensor value is read */
-  #if LOG_LEVEL_BUILD >= 2
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("SETUP COMPLETE - ENTER LOOP");
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
+  LogInfo("SETUP COMPLETE - ENTER LOOP");
 }
 
 /*===================================================================================================================*/
@@ -335,75 +311,45 @@ void FS_INIT(void) {  // initializes the FileSystem when first used and loads th
 
   if (!FileSystem.exists(F("/formatted"))) {
     /* This code is only run once to format the FileSystem before first usage */
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Formatting FileSystem, this takes some time");
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("Formatting FileSystem, this takes some time");
     FileSystem.format();
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Formatting FileSystem finished");
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Open file '/formatted' in write mode");
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("Formatting FileSystem finished");
+    LogInfo("Open file '/formatted' in write mode");
     File f = FileSystem.open("/formatted", "w");
     yield();  // yield after LittleFS open() to let UART ISR complete (prevents Level-1 interrupt corruption)
     if (!f) {
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("file open failed");
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("file open failed");
     } else {
       f.close();
       delay(5000);
       yield();  // yield after close()
       if (!FileSystem.exists(F("/formatted"))) {
-        #if LOG_LEVEL_BUILD >= 2
-        logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-        Serial.println("That didn't work!");
-        #endif  /* LOG_LEVEL_BUILD >= 2 */
+        LogInfo("That didn't work!");
       } else {
-        #if LOG_LEVEL_BUILD >= 2
-        logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-        Serial.println("Cool, working!");
-        #endif  /* LOG_LEVEL_BUILD >= 2 */
+        LogInfo("Cool, working!");
       }
     }
   } else {
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Found '/formatted' >> FileSystem ready to use");
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("Found '/formatted' >> FileSystem ready to use");
   }
-  #if LOG_LEVEL_BUILD >= 2
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("Check if I remember who I am ... ");
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
+  LogInfo("Check if I remember who I am ... ");
 
-  #if LOG_LEVEL_BUILD >= 2
   #if CFG_BOARD_ESP8266
   Dir dir = FileSystem.openDir("/");
   while (dir.next()) {
     yield();  // yield after LittleFS next() to let UART ISR complete
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.print("FileSystem file found: " + dir.fileName() + " - Size in byte: ");
     File f = dir.openFile("r");
     yield();  // yield after openFile()
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println(f.size());
+    LogInfo("FileSystem file found: %s - Size in byte: %u", dir.fileName().c_str(), static_cast<unsigned int>(f.size()));
   }
   #elif CFG_BOARD_ESP32
   listDir(FileSystem, "/", 0);
   #else
   #endif
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
 
   loadConfiguration(myConfig);  // load config
 
-  #if LOG_LEVEL_BUILD >= 2
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("My name is: " + String(myConfig.name));
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
+  LogInfo("My name is: %s", myConfig.name);
 }
 
 void GPIO_CONFIG(void) {  /* initialize encoder / push button pins */
@@ -414,10 +360,7 @@ void GPIO_CONFIG(void) {  /* initialize encoder / push button pins */
 }
 
 void DISPLAY_INIT(void) {
-  #if LOG_LEVEL_BUILD >= 2
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("Initialize display");
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
+  LogInfo("Initialize display");
   myDisplay.init();
   myDisplay.flipScreenVertically();
   myDisplay.setBrightness(myConfig.display_brightness);
@@ -434,10 +377,7 @@ void DISPLAY_INIT(void) {
 }
 
 void WIFI_CONNECT(void) {
-  #if LOG_LEVEL_BUILD >= 2
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println("Initialize WiFi ");
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
+  LogInfo("Initialize WiFi ");
   wifiConnected = false;
   WiFi.mode(WIFI_STA);
   #if CFG_BOARD_ESP8266
@@ -459,33 +399,12 @@ void WIFI_CONNECT(void) {
   #endif
   WiFi.begin(myConfig.ssid, myConfig.wifi_password);
 
-  #if LOG_LEVEL_BUILD >= 2
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  /* Serial.print with String concat allocates/copies while lwIP is still reconfiguring
-     the WiFi port: the Level-1 UART TX ISR preempts those heap ops and corrupts the
-     blocks (umm poison check -> EXC28). Chain prints instead of concatenating, and
-     yield() to drain the ISR between the WiFi-library heap work and our prints. */
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.printf("[WiFi] Status: %s\n", wifiStatusToString(WiFi.status()).c_str());
-  WiFi.printDiag(Serial);
-  yield();  // let the UART ISR drain before the next heap-heavy prints
-  char ipBuf[16];
-  IPAddress ip = WiFi.localIP();
-  (void)snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.print("Local IP: ");
-  Serial.println(ipBuf);
-  ip = WiFi.gatewayIP();
-  (void)snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.print("Gateway IP: ");
-  Serial.println(ipBuf);
-  ip = WiFi.dnsIP();
-  (void)snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.print("DNS IP: ");
-  Serial.println(ipBuf);
-  #endif  /* LOG_LEVEL_BUILD >= 2 */
+  LogInfo("[WiFi] Status: %s", wifiStatusToString(WiFi.status()).c_str());
+  LogInfo("[WiFi] SSID: %s, channel: %d", WiFi.SSID().c_str(), static_cast<int>(WiFi.channel()));
+  yield();  // let the UART ISR drain before the next prints
+  LogInfo("Local IP: %s", WiFi.localIP().toString().c_str());
+  LogInfo("Gateway IP: %s", WiFi.gatewayIP().toString().c_str());
+  LogInfo("DNS IP: %s", WiFi.dnsIP().toString().c_str());
 }
 
 void OTA_INIT(void) {
@@ -495,38 +414,34 @@ void OTA_INIT(void) {
     myMqttClient.disconnect();
     OTA_UPDATE = TH_OTA_ACTIVE;
     DISPLAY_MAIN();
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Start OTA");
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("Start OTA");
   });
 
   ArduinoOTA.onEnd([]() {
     OTA_UPDATE = TH_OTA_FINISHED;
     DISPLAY_MAIN();
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("\nEnd OTA");
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("\nEnd OTA");
   });
 
   ArduinoOTA.onProgress([](uint16_t progress, uint16_t total) {
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.printf("Progress: %u%%\r", (progress / (total / 100)));
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    static uint8_t lastDecile = 0xFF;  /* one line per 10 % keeps the console window readable */
+    const uint8_t percent = progress / (total / 100);
+    if (percent / 10 != lastDecile) {
+      lastDecile = percent / 10;
+      LogInfo("Progress: %u%%", static_cast<unsigned int>(percent));
+    }
   });
 
   ArduinoOTA.onError([](ota_error_t error) {
     OTA_UPDATE = TH_OTA_ERROR;
     DISPLAY_MAIN();
-    logSetLevel(LOG_ERROR);   /* level 0: an update that failed, in every build; the chain below prints one line */
-    Serial.printf("Error[%u]: ", error);
-    if (error == OTA_AUTH_ERROR) Serial.println("Auth Failed");
-    else if (error == OTA_BEGIN_ERROR) Serial.println("Begin Failed");
-    else if (error == OTA_CONNECT_ERROR) Serial.println("Connect Failed");
-    else if (error == OTA_RECEIVE_ERROR) Serial.println("Receive Failed");
-    else if (error == OTA_END_ERROR) Serial.println("End Failed");
+    const char* reason = "Unknown";
+    if (error == OTA_AUTH_ERROR) reason = "Auth Failed";
+    else if (error == OTA_BEGIN_ERROR) reason = "Begin Failed";
+    else if (error == OTA_CONNECT_ERROR) reason = "Connect Failed";
+    else if (error == OTA_RECEIVE_ERROR) reason = "Receive Failed";
+    else if (error == OTA_END_ERROR) reason = "End Failed";
+    LogError("Error[%u]: %s", static_cast<unsigned int>(error), reason);
     systemRestartRequest = true;
   });
   ArduinoOTA.begin();
@@ -706,8 +621,7 @@ void HANDLE_SYSTEM_STATE(void) {
     } else {
       strlcpy(chText, "ch n/a", sizeof(chText));
     }
-    logSetLevel(LOG_WARNING);   /* level 1: the link dropped, always captured */
-    Serial.printf("[WiFi] Drop: reason %u %s, %s, %s, up %u s, heap %u\n",
+    LogWarning("[WiFi] Drop: reason %u %s, %s, %s, up %u s, heap %u",
                   static_cast<unsigned int>(wifiDropReason),
                   wifiDropReasonToString(wifiDropReason),
                   rssiText,
@@ -723,8 +637,7 @@ void HANDLE_SYSTEM_STATE(void) {
   }
   if (wifiDhcpTimedOut == true) {
     wifiDhcpTimedOut = false;
-    logSetLevel(LOG_WARNING);   /* level 1: an attempt that never got an address, always captured */
-    Serial.println("[WiFi] Drop: DHCP timeout, the AP handed out no address");
+    LogWarning("[WiFi] Drop: DHCP timeout, the AP handed out no address");
   }
   /* sample the link while it is up: these are the figures the next drop line reports */
   int16_t sampledRssi = 0;
@@ -738,8 +651,7 @@ void HANDLE_SYSTEM_STATE(void) {
 
   if (WiFi.status() == WL_CONNECTED) {
     if (wifiConnected == false) {
-      logSetLevel(LOG_WARNING);   /* level 0: a connection state change, in every build and always captured */
-      Serial.printf("[WiFi] Status: %s\n", wifiStatusToString(WiFi.status()).c_str());
+      LogWarning("[WiFi] Status: %s", wifiStatusToString(WiFi.status()).c_str());
       #if CFG_BOARD_ESP8266
       /* the association details; the AP BSSID is deliberately not logged: the console window is served by the
          unauthenticated status page, so the AP MAC would leak to anyone on the LAN */
@@ -764,8 +676,7 @@ void HANDLE_SYSTEM_STATE(void) {
       } else {
         strlcpy(chUpText, "ch n/a", sizeof(chUpText));
       }
-      logSetLevel(LOG_WARNING);   /* level 0: the link is back, always captured */
-      Serial.printf("[WiFi] Up: %s, %s, drops %u, heap %u\n",
+      LogWarning("[WiFi] Up: %s, %s, drops %u, heap %u",
                     rssiUpText,
                     chUpText,
                     static_cast<unsigned int>(wifiDisconnectTotal),
@@ -775,23 +686,18 @@ void HANDLE_SYSTEM_STATE(void) {
     wifiConnected = true;
   } else {
     if (wifiConnected == true) {
-      logSetLevel(LOG_WARNING);   /* level 0: a connection state change, in every build and always captured */
-      Serial.printf("[WiFi] Status: %s\n", wifiStatusToString(WiFi.status()).c_str());
+      LogWarning("[WiFi] Status: %s", wifiStatusToString(WiFi.status()).c_str());
     }
     wifiConnected = false;
   }
 
   /* Check if the sytem shall restart at a defined time */
   #ifdef CFG_DEBUG_PLANNED_RESTART
-  Serial.println("== PLANNED RESTART ==");
-  Serial.print("Planned Restart enabled: ");
-  Serial.println(myConfig.planned_restart);
-  Serial.print("Restarted Today: ");
-  Serial.println(restartedToday);
-  Serial.print("Time: ");
-  Serial.println(time_buffer);
-  Serial.print("Time Compare: ");
-  Serial.println(strcmp(time_buffer, "04:00"));
+  LogInfo("== PLANNED RESTART ==");
+  LogInfo("Planned Restart enabled: %d", myConfig.planned_restart);
+  LogInfo("Restarted Today: %d", restartedToday);
+  LogInfo("Time: %s", time_buffer);
+  LogInfo("Time Compare: %d", strcmp(time_buffer, "04:00"));
   #endif /* CFG_DEBUG_PLANNED_RESTART */
 
   if (myConfig.planned_restart == true) {
@@ -801,8 +707,7 @@ void HANDLE_SYSTEM_STATE(void) {
     }
     /* at 04:00, request a silent restart */
     if ((strcmp(time_buffer, "04:00") == 0) && (restartedToday == false)) {
-      logSetLevel(LOG_INFO);   /* level 0: the planned restart, in every build */
-      Serial.println("Restart requested by planned time");
+      LogInfo("Restart requested by planned time");
       systemRestartRequest = true;
       silentRestart = true;
       restartedToday = true;
@@ -811,12 +716,12 @@ void HANDLE_SYSTEM_STATE(void) {
   /* check if button is pushed for 5 seconds to request a reset (overflow-safe timer) */
   if (LOW == digitalRead(PHYS_INPUT_3_PIN)) {
     #ifdef CFG_DEBUG_ENCODER
-    Serial.println("Encoder Button pressed: "+ String(digitalRead(PHYS_INPUT_3_PIN)));
-    Serial.println("Current time: "+ String(millis()));
+    LogInfo("Encoder Button pressed: %d", digitalRead(PHYS_INPUT_3_PIN));
+    LogInfo("Current time: %u", static_cast<unsigned int>(millis()));
     #endif
     if (TimeReached(onOffButtonSystemResetTime)) {
       #ifdef CFG_DEBUG_ENCODER
-      Serial.println("Restart requested by push button");
+      LogInfo("Restart requested by push button");
       #endif
       systemRestartRequest = true;
     } else {
@@ -836,9 +741,10 @@ void HANDLE_SYSTEM_STATE(void) {
     myMqttClient.publish(myMqttHelper.getTopicSystemRestartRequest(), "false", false, MQTT_QOS);   /* publish restart = false on connect */
     myMqttClient.loop();
     systemRestartRequest = false;
-    logSetLevel(LOG_INFO);   /* level 0: the restart everybody waits for, in every build and always captured */
-    Serial.println("Restarting in 3 seconds due to Restart Request");
+    LogInfo("Restarting in 3 seconds due to Restart Request");
+    #ifdef CFG_DEBUG
     Serial.flush();
+    #endif
     myMqttClient.disconnect();
     delay(seconds_to_milliseconds(3));
     ESP.restart();
@@ -852,52 +758,37 @@ void NTP(void) {
   const char* time_format = "%H:%M";
   strftime(time_buffer, sizeof(time_buffer), time_format, &time_info);
   #ifdef CFG_DEBUG_SNTP
-  Serial.printf("NTP - year:%d", time_info.tm_year + 1900);   // years since 1900
-  Serial.printf("  month:%d", time_info.tm_mon + 1);      // January = 0 (!)
-  Serial.printf("  day:%d", time_info.tm_mday);         // day of month
-  Serial.printf("  hour:%d", time_info.tm_hour);         // hours since midnight  0-23
-  Serial.printf("  min:%d", time_info.tm_min);          // minutes after the hour  0-59
-  Serial.printf("  sec:%d", time_info.tm_sec);          // seconds after the minute  0-61*
-  Serial.printf("  wday:%d", time_info.tm_wday);         // days since Sunday 0-6
-  Serial.printf("  DST:%d\n", time_info.tm_isdst);  // Daylight Saving Time flag
+  LogInfo("NTP - year:%d  month:%d  day:%d  hour:%d  min:%d  sec:%d  wday:%d  DST:%d",
+          time_info.tm_year + 1900, time_info.tm_mon + 1, time_info.tm_mday, time_info.tm_hour,
+          time_info.tm_min, time_info.tm_sec, time_info.tm_wday, time_info.tm_isdst);
   #endif  /* CFG_DEBUG_SNTP */
 }
 
 void SENSOR_INIT() {
   if (myConfig.sensor_type == cBME280) {
     if (!myBME280.begin()) { /* init BMP sensor */
-      logSetLevel(LOG_ERROR);   /* level 0: the sensor the device cannot work without, in every build */
-      Serial.println("Could not find a valid BME sensor!");
+      LogError("Could not find a valid BME sensor!");
     } else {
       myBME280.setSettings(settings);
-      #if LOG_LEVEL_BUILD >= 2
       // ChipModel_UNKNOWN = 0
       // ChipModel_BMP280 = 0x58
       // ChipModel_BME280 = 0x60
       switch (myBME280.chipModel()) {
       case 0x60:
-        logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-        Serial.println("Sensor Chip Model: BME280");
+        LogInfo("Sensor Chip Model: BME280");
         break;
       case 0x58:
-        logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-        Serial.println("Sensor Chip Model: BMP280");
+        LogInfo("Sensor Chip Model: BMP280");
         break;
       default:
-        logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-        Serial.println("Sensor Chip Model: unknown");
+        LogInfo("Sensor Chip Model: unknown");
       }
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
     }
   } else if (myConfig.sensor_type == cDHT22) {
       myDHT22.setup(DHT_PIN, DHTesp::DHT22); /* init DHT sensor */
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("DHT22 init: " + String(myDHT22.getStatusString()));
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("DHT22 init: %s", myDHT22.getStatusString());
   } else {
-      logSetLevel(LOG_ERROR);   /* level 0: a configured sensor the device cannot read, in every build */
-      Serial.println("Sensor misconfiguration!");
+      LogError("Sensor misconfiguration!");
   }
 }
 
@@ -918,57 +809,23 @@ void SENSOR_MAIN() {
       float sensPres(NAN);  /* TODO: implement pressure from BME280 */
       myBME280.read(sensPres, sensTemp, sensHumid, tempUnit, presUnit);
     } else {
-      logSetLevel(LOG_ERROR);   /* level 0: a sensor type the device cannot handle, in every build */
-      Serial.println("Unknown sensor configured " + String(myConfig.sensor_type));
+      LogError("Unknown sensor configured %d", static_cast<int>(myConfig.sensor_type));
     }
 
     /* Check if any reads failed */
     if (isnan(sensHumid) || isnan(sensTemp)) {
       myThermostat.setLastSensorReadFailed(true);   /* set failure flag and exit SENSOR_MAIN() */
-      logSetLevel(LOG_ERROR);   /* level 0: the read failure the setpoint is built on, in every build */
-      /* chained print instead of String concat: concat allocates/copies and the UART ISR can
-         preempt a reallocation in the middle (heap poisoning) */
-      Serial.print("Failed to read from sensor! Failure counter: ");
-      Serial.println(myThermostat.getSensorFailureCounter());
+      LogError("Failed to read from sensor! Failure counter: %d", static_cast<int>(myThermostat.getSensorFailureCounter()));
     } else {
       myThermostat.setLastSensorReadFailed(false);   /* set no failure during read sensor */
       myThermostat.setCurrentHumidity(static_cast<int16_t>(10 * sensHumid));     /* read value and convert to one decimal precision integer */
       myThermostat.setCurrentTemperature(static_cast<int16_t>(10 * sensTemp));   /* read value and convert to one decimal precision integer */
 
-      #if LOG_LEVEL_BUILD >= 2
       /* level 2: the per-field dumps, hidden at a runtime level below 2 */
-      logSetLevel(LOG_INFO);
-      Serial.print("Temperature: ");
-      Serial.print(intToFloat(myThermostat.getCurrentTemperature()), 1);
-      Serial.println(" *C ");
-      logSetLevel(LOG_INFO);
-      Serial.print("Filtered temperature: ");
-      Serial.print(intToFloat(myThermostat.getFilteredTemperature()), 1);
-      Serial.println(" *C ");
-      logSetLevel(LOG_INFO);
-      Serial.print("Humidity: ");
-      Serial.print(intToFloat(myThermostat.getCurrentHumidity()), 1);
-      Serial.println(" %");
-      logSetLevel(LOG_INFO);
-      Serial.print("Filtered humidity: ");
-      Serial.print(intToFloat(myThermostat.getFilteredHumidity()), 1);
-      Serial.println(" %");
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
-
-      #ifdef CFG_PRINT_TEMPERATURE_QUEUE
-      for (int16_t i = 0; i < CFG_TEMP_SENSOR_FILTER_QUEUE_SIZE; i++) {
-        int16_t temperature;
-        int16_t humidity;
-        if ( (myTemperatureFilter.getRawSampleValue(i, &temperature)) && (myHumidityFilter.getRawSampleValue(i, &humidity)) ) {
-          Serial.print("Sample ");
-          Serial.print(i);
-          Serial.print(": ");
-          Serial.print(intToFloat(temperature), 1);
-          Serial.print(", ");
-          Serial.println(intToFloat(humidity), 1);
-        }
-      }
-      #endif
+      LogInfo("Temperature: %.1f *C", intToFloat(myThermostat.getCurrentTemperature()));
+      LogInfo("Filtered temperature: %.1f *C", intToFloat(myThermostat.getFilteredTemperature()));
+      LogInfo("Humidity: %.1f %%", intToFloat(myThermostat.getCurrentHumidity()));
+      LogInfo("Filtered humidity: %.1f %%", intToFloat(myThermostat.getFilteredHumidity()));
     }
   }
 }
@@ -1131,18 +988,16 @@ void CHECK_FOR_UPDATE(void) {
   if (httpCode == 200) {
     myConfig.available_firmware_version = httpClient.getString();
     #ifdef CFG_DEBUG_UPDATE_CHECK
-    Serial.println("Check For Update");
-    Serial.print("  Current firmware version: ");
-    Serial.println(VERSION);
-    Serial.print("  Available firmware version: ");
-    Serial.println(myConfig.available_firmware_version);
+    LogInfo("Check For Update");
+    LogInfo("  Current firmware version: %s", VERSION);
+    LogInfo("  Available firmware version: %s", myConfig.available_firmware_version.c_str());
     #endif /* CFG_DEBUG */
   } else {
     myConfig.available_firmware_version = "none";
     #ifdef CFG_DEBUG_UPDATE_CHECK
-    Serial.println("Check For Update");
-    Serial.printf("  URL: %s\n", myConfig.binary_version_address.c_str());
-    Serial.printf("  HTTP Code: %d - %s\n", httpCode, httpClient.errorToString(httpCode).c_str());
+    LogInfo("Check For Update");
+    LogInfo("  URL: %s", myConfig.binary_version_address.c_str());
+    LogInfo("  HTTP Code: %d - %s", httpCode, httpClient.errorToString(httpCode).c_str());
     #endif  /* CFG_DEBUG_UPDATE_CHECK */
   }
   httpClient.end();  /* close the connection the request opened */
@@ -1168,33 +1023,20 @@ void HANDLE_HTTP_UPDATE(void) {
     WiFiClient client;
     t_httpUpdate_return ret = myHttpUpdate.update(client, myConfig.binary_address, FW);
 
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Remote update started");
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Firmware Address: " + myConfig.binary_address);
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("Remote update started");
+    LogInfo("Firmware Address: %s", myConfig.binary_address.c_str());
 
     switch (ret) {
     case HTTP_UPDATE_FAILED:
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.printf("HTTP_UPDATE_FAILD Error (%d): %s \n", myHttpUpdate.getLastError(), myHttpUpdate.getLastErrorString().c_str());
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("HTTP_UPDATE_FAILED Error (%d): %s", myHttpUpdate.getLastError(), myHttpUpdate.getLastErrorString().c_str());
       break;
 
     case HTTP_UPDATE_NO_UPDATES:
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("HTTP_UPDATE_NO_UPDATES");
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("HTTP_UPDATE_NO_UPDATES");
       break;
 
     case HTTP_UPDATE_OK:
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("HTTP_UPDATE_OK");
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("HTTP_UPDATE_OK");
       break;
     }
   }
@@ -1208,10 +1050,7 @@ void FS_MAIN(void) {
       requestSaveToSpiffsWithRestart = false;
       requestSaveToSpiffs = false;  /* reset non reset request as well */
       systemRestartRequest = true;
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("Restart requested by file system handler");
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("Restart requested by file system handler");
       } else {
       /* write failed, retry next loop */
     }
@@ -1233,11 +1072,8 @@ void FS_MAIN(void) {
     myConfig.thermostat_mode   = myThermostat.getThermostatMode();
     myThermostat.resetNewCalib();
     FS_WRITTEN = false;
-    #if LOG_LEVEL_BUILD >= 2
     char cstr[16];
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.printf("FileSystem to be stored after debounce time: %s\n", itoa(FS_WRITE_DEBOUNCE, cstr, 10));
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("FileSystem to be stored after debounce time: %s", itoa(FS_WRITE_DEBOUNCE, cstr, 10));
   } else {
     /* no spiffs data changed this loop */
   }
@@ -1250,10 +1086,7 @@ void FS_MAIN(void) {
         FS_WRITTEN = true;
       } else {
         /* FileSystem not written, retry next loop */
-        #if LOG_LEVEL_BUILD >= 2
-        logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-        Serial.println("FileSystem write failed");
-        #endif  /* LOG_LEVEL_BUILD >= 2 */
+        LogInfo("FileSystem write failed");
       }
     } else {
       /* debounce FileSystem write */
@@ -1296,10 +1129,7 @@ static void homeAssistantPublishDiscovery(const String& topic, const char* paylo
   if (payloadLen > 0) {
     myMqttClient.publish(topic.c_str(), payload, payloadLen, true, MQTT_QOS);
   } else {
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Discovery payload not published: " + topic);
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("Discovery payload not published: %s", topic.c_str());
   }
 }
 
@@ -1410,18 +1240,220 @@ void mqttPubState(void) {
 
 
 /* Runtime verbosity of the console window: 0 = errors, 1 = warnings, 2 = info. The dropdown of the web page
-   and the log_level command both land here, so both clamp the same way: a level the image does not compile
-   stays at the highest level it can show. Nothing is persisted, the next boot starts at LOG_WARNING again. */
+   and the log_level command both land here, so both clamp the same way: Nothing is persisted, the next boot starts at LOG_WARNING again. */
 static void applyRuntimeLogLevel(int16_t requested) {
   if (requested < 0) {
     requested = 0;
-  } else if (requested > LOG_LEVEL_BUILD) {
-    requested = LOG_LEVEL_BUILD;  /* a level the image does not compile stays at the level it can show */
+  } else if (requested > LOG_INFO) {
+    requested = LOG_INFO;
   }
   logRuntimeLevel = static_cast<uint8_t>(requested);
-  logSetLevel(LOG_INFO);   /* level 2: the confirmation line, hidden at a runtime level below 2 */
-  Serial.print("Runtime log level set to ");
-  Serial.println(logRuntimeLevel);
+  LogInfo("Runtime log level set to %u", static_cast<unsigned int>(logRuntimeLevel));
+}
+
+/*===================================================================================================================*/
+/* commands of the web page: "cmd=key:value", one handler per key, see kCommands                                     */
+/*===================================================================================================================*/
+static void logUnchanged(void) {
+  LogInfo("Configuration unchanged, do nothing");
+}
+
+/* copy a non-empty, changed value into a string setting and raise the given FileSystem write request */
+static bool setStringSetting(char* target, size_t size, const String& value, bool* writeRequest) {
+  if ((value == "") || (value == target)) {
+    logUnchanged();
+    return false;
+  }
+  strlcpy(target, value.c_str(), size);
+  *writeRequest = true;
+  return true;
+}
+
+static void setFlagSetting(bool* target, const String& value) {
+  const bool flag = static_cast<bool>(value.toInt() & 1);
+  if (flag == *target) {
+    logUnchanged();
+    return;
+  }
+  *target = flag;
+  requestSaveToSpiffs = true;
+}
+
+static void cmdConsoleClear(const String&) {  /* empty the console output window */
+  logClear();
+}
+
+static void cmdLogLevel(const String& value) {  /* how loud the window is: 0 errors, 1 warnings, 2 info */
+  applyRuntimeLogLevel(static_cast<int16_t>(value.toInt()));
+}
+
+static void cmdDiscover(const String& value) {
+  if (value.toInt() & 1) {
+    myMqttHelper.setTriggerDiscovery(true);
+  } else {
+    myMqttHelper.setTriggerRemoveDiscovered(true);
+  }
+}
+
+static void cmdDiscoveryEnabled(const String& value) {
+  myConfig.discovery_enabled = static_cast<bool>(value.toInt() & 1);
+  requestSaveToSpiffs = true;
+}
+
+static void cmdName(const String& value) {
+  /* new name will create new entities in HA if discovery is enabled so do a restart then */
+  bool* writeRequest = myConfig.discovery_enabled ? &requestSaveToSpiffsWithRestart : &requestSaveToSpiffs;
+  if (setStringSetting(myConfig.name, sizeof(myConfig.name), value, writeRequest)) {
+    LogInfo("%s", myConfig.discovery_enabled ? "Request FileSystem write with restart." : "Request FileSystem write.");
+  }
+}
+
+static void cmdUpdateServerAddress(const String& value) {
+  if (setStringSetting(myConfig.update_server_address, sizeof(myConfig.update_server_address), value, &requestSaveToSpiffsWithRestart)) {
+    LogInfo("Request FileSystem write.");
+  }
+}
+
+static void cmdAutoUpdate(const String& value) {
+  setFlagSetting(&myConfig.auto_update, value);
+}
+
+static void cmdPlannedRestart(const String& value) {
+  setFlagSetting(&myConfig.planned_restart, value);
+}
+
+static void cmdCalibrationFactor(const String& value) {
+  const uint8_t factor = static_cast<uint8_t>(value.toInt());
+  if ((factor == myConfig.calibration_factor) || (factor < 50) || (factor > 200)) {
+    logUnchanged();
+    return;
+  }
+  LogInfo("Request FileSystem write.");
+  myConfig.calibration_factor = static_cast<int16_t>(factor);
+  /* also apply live (mirrors the MQTT changeSensorCalib path); without this the
+     Thermostat object kept the old factor and FS_MAIN synced the stale value back */
+  myThermostat.setSensorCalibData(static_cast<int16_t>(factor), myThermostat.getSensorCalibOffset(), true);
+  requestSaveToSpiffs = true;
+}
+
+static void cmdCalibrationOffset(const String& value) {
+  const int16_t offset = static_cast<int16_t>(value.toInt());
+  if ((offset == myConfig.calibration_offset) || (offset < -50) || (offset > 50)) {
+    logUnchanged();
+    return;
+  }
+  LogInfo("Request FileSystem write.");
+  myConfig.calibration_offset = offset;
+  /* apply live as well (see calibration_factor note) */
+  myThermostat.setSensorCalibData(myThermostat.getSensorCalibFactor(), offset, true);
+  requestSaveToSpiffs = true;
+}
+
+static void cmdDisplayBrightness(const String& value) {
+  const uint8_t brightness = static_cast<uint8_t>(value.toInt());
+  if (brightness == myConfig.display_brightness) {
+    logUnchanged();
+    return;
+  }
+  LogInfo("Request FileSystem write.");
+  myConfig.display_brightness = brightness;
+  requestSaveToSpiffsWithRestart = true;
+}
+
+static void cmdUpdateFirmware(const String& value) {
+  if (value.toInt() & 1) {
+    update_firmware = true;
+    LogInfo("HTTP Update triggered via webpage");
+  }
+}
+
+static void cmdDisplayEnabled(const String& value) {
+  myConfig.display_enabled = static_cast<bool>(value.toInt() & 1);
+  LogInfo("%s", myConfig.display_enabled ? "Display enabled via webpage" : "Display disabled via webpage");
+  requestSaveToSpiffs = true;
+}
+
+static void cmdMqttServerAddress(const String& value) {
+  if (setStringSetting(myConfig.mqtt_host, sizeof(myConfig.mqtt_host), value, &requestSaveToSpiffs)) {
+    LogInfo("New MQTT server configured: %s", myConfig.mqtt_host);
+  }
+}
+
+static void cmdMqttServerPort(const String& value) {
+  const auto port = value.toInt();
+  if ((port == myConfig.mqtt_port) || (port <= 0) || (port > UINT16_MAX)) {
+    logUnchanged();
+    return;
+  }
+  myConfig.mqtt_port = port;
+  requestSaveToSpiffs = true;
+  LogInfo("New MQTT port configured.");
+}
+
+static void cmdMqttUser(const String& value) {
+  if (setStringSetting(myConfig.mqtt_user, sizeof(myConfig.mqtt_user), value, &requestSaveToSpiffs)) {
+    LogInfo("New MQTT user configured.");
+  }
+}
+
+static void cmdMqttPassword(const String& value) {
+  if (setStringSetting(myConfig.mqtt_password, sizeof(myConfig.mqtt_password), value, &requestSaveToSpiffs)) {
+    LogInfo("New MQTT password configured.");
+  }
+}
+
+static void cmdMqttPublishCycle(const String& value) {
+  const auto cycle = value.toInt();
+  if ((cycle == myConfig.mqtt_publish_cycle) || (cycle <= 0) || (cycle > UINT8_MAX)) {
+    logUnchanged();
+    return;
+  }
+  myConfig.mqtt_publish_cycle = cycle;
+  requestSaveToSpiffs = true;
+  LogInfo("New MQTT publish cycle configured.");
+}
+
+static void cmdTimezone(const String& value) {
+  /* restarting could be prevented by reconfiguration via configTzTime() */
+  if (setStringSetting(myConfig.timezone, sizeof(myConfig.timezone), value, &requestSaveToSpiffsWithRestart)) {
+    LogInfo("New UTC offset configured.");
+  }
+}
+
+struct Command {
+  const char* key;
+  void (*handler)(const String& value);
+};
+
+static const Command kCommands[] = {
+  {"console_clear",         cmdConsoleClear},
+  {"log_level",             cmdLogLevel},
+  {"discover",              cmdDiscover},
+  {"discovery_enabled",     cmdDiscoveryEnabled},
+  {"name",                  cmdName},
+  {"update_server_address", cmdUpdateServerAddress},
+  {"auto_update",           cmdAutoUpdate},
+  {"planned_restart",       cmdPlannedRestart},
+  {"calibration_factor",    cmdCalibrationFactor},
+  {"calibration_offset",    cmdCalibrationOffset},
+  {"display_brightness",    cmdDisplayBrightness},
+  {"update_firmware",       cmdUpdateFirmware},
+  {"display_enabled",       cmdDisplayEnabled},
+  {"mqtt_server_address",   cmdMqttServerAddress},
+  {"mqtt_server_port",      cmdMqttServerPort},
+  {"mqtt_user",             cmdMqttUser},
+  {"mqtt_pwd",              cmdMqttPassword},
+  {"mqtt_pub_cycle",        cmdMqttPublishCycle},
+  {"timezone",              cmdTimezone},
+};
+
+static void runCommand(const String& key, const String& value) {
+  for (const Command& command : kCommands) {
+    if (key == command.key) {
+      command.handler(value);
+      return;
+    }
+  }
 }
 
 void handleWebServerClient(void) {
@@ -1432,282 +1464,31 @@ void handleWebServerClient(void) {
 
   if (webServer.args() > 0) {  /* Arguments were received */
     for ( uint8_t i = 0; i < webServer.args(); i++ ) {
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("HTTP arg(" + String(i) + "): " + webServer.argName(i) + " = " + webServer.arg(i));  /* Display each argument */
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("HTTP arg(%u): %s = %s", static_cast<unsigned int>(i), webServer.argName(i).c_str(), webServer.arg(i).c_str());
       if (webServer.argName(i) == "cmd") {  /* check for cmd */
         String key = "";
         String value = "";
         if (splitHtmlCommand(webServer.arg(i), &key, &value)) {
-          #if LOG_LEVEL_BUILD >= 2
-          logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-          Serial.println(key + " : " + value);
-          #endif  /* LOG_LEVEL_BUILD >= 2 */
-          if (key == "console_clear") {  /* empty the console output window */
-            logClear();
-          } else if (key == "log_level") {  /* how loud the window is: 0 errors, 1 warnings, 2 info */
-            applyRuntimeLogLevel(static_cast<int16_t>(value.toInt()));
-          } else if (key == "discover") {
-            if ((value.toInt() & 1) == true) {
-              myMqttHelper.setTriggerDiscovery(true);
-            } else if ((value.toInt() & 1) == false) {
-              myMqttHelper.setTriggerRemoveDiscovered(true);
-            }
-          } else if (key == "discovery_enabled") {
-            if ((value.toInt() & 1) == true) {
-              myConfig.discovery_enabled = true;
-            } else if ((value.toInt() & 1) == false) {
-              myConfig.discovery_enabled = false;
-            }
-            requestSaveToSpiffs = true;
-          } else if (key == "name") {
-            if ( (value != "") && (value != myConfig.name) ) {
-              strlcpy(myConfig.name, value.c_str(), sizeof(myConfig.name));
-              /* new name will create new entities in HA if discovery is enabled so do a restart then */
-              if (myConfig.discovery_enabled == true) {
-                requestSaveToSpiffsWithRestart = true;
-                #if LOG_LEVEL_BUILD >= 2
-                logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-                Serial.println("Request FileSystem write with restart.");
-                #endif  /* LOG_LEVEL_BUILD >= 2 */
-              } else {
-                requestSaveToSpiffs = true;
-                #if LOG_LEVEL_BUILD >= 2
-                logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-                Serial.println("Request FileSystem write.");
-                #endif  /* LOG_LEVEL_BUILD >= 2 */
-              }
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "update_server_address") {
-            if ( (value != "") && (value != myConfig.update_server_address) ) {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Request FileSystem write.");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-              strlcpy(myConfig.update_server_address, value.c_str(), sizeof(myConfig.update_server_address));
-              requestSaveToSpiffsWithRestart = true;
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "auto_update") {
-            boolean auto_update = static_cast<boolean>(value.toInt() & 1);
-            if (auto_update != myConfig.auto_update) {
-              myConfig.auto_update = auto_update;
-              requestSaveToSpiffs = true;
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "planned_restart") {
-            boolean planned_restart = static_cast<boolean>(value.toInt() & 1);
-            if (planned_restart != myConfig.planned_restart) {
-              myConfig.planned_restart = planned_restart;
-              requestSaveToSpiffs = true;
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "calibration_factor") {
-            uint8_t u8_value = (uint8_t) value.toInt();
-            if ((u8_value != myConfig.calibration_factor) && (u8_value >= 50) && (u8_value <= 200)) {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Request FileSystem write.");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-              myConfig.calibration_factor = static_cast<int16_t>(u8_value);
-              /* also apply live (mirrors the MQTT changeSensorCalib path); without this the
-                 Thermostat object kept the old factor and FS_MAIN synced the stale value back */
-              myThermostat.setSensorCalibData(static_cast<int16_t>(u8_value), myThermostat.getSensorCalibOffset(), true);
-              requestSaveToSpiffs = true;
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "calibration_offset") {
-            int16_t i16_value = static_cast<int16_t>(value.toInt());
-            if ((i16_value != myConfig.calibration_offset) && (i16_value >= -50) && (i16_value <= 50)) {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Request FileSystem write.");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-              myConfig.calibration_offset = static_cast<int16_t>(i16_value);
-              /* apply live as well (see calibration_factor note) */
-              myThermostat.setSensorCalibData(myThermostat.getSensorCalibFactor(), i16_value, true);
-              requestSaveToSpiffs = true;
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "display_brightness") {
-            uint8_t u8_value = (uint8_t) value.toInt();
-            if ((u8_value != myConfig.display_brightness) && (u8_value <= 255)) {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Request FileSystem write.");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-              myConfig.display_brightness = u8_value;
-              requestSaveToSpiffsWithRestart = true;
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "update_firmware") {
-            if ((value.toInt() & 1) == true) {
-              update_firmware = true;
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("HTTP Update triggered via webpage");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "display_enabled") {
-            if ((value.toInt() & 1) == true) {
-              myConfig.display_enabled = true;
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Display enabled via webpage");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            } else if ((value.toInt() & 1) == false) {
-              myConfig.display_enabled = false;
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Display disabled via webpage");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-            requestSaveToSpiffs = true;
-          } else if (key == "mqtt_server_address") {
-            if ( (value != "") && (value != myConfig.mqtt_host) ) {
-              strlcpy(myConfig.mqtt_host, value.c_str(), sizeof(myConfig.mqtt_host));
-              requestSaveToSpiffs = true;
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.printf("New MQTT server configured: %s\n", myConfig.mqtt_host);
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "mqtt_server_port") {
-            if ( (value.toInt() != myConfig.mqtt_port) && (value.toInt() > 0) && (value.toInt() <= UINT16_MAX) ) {
-              myConfig.mqtt_port = value.toInt();
-              requestSaveToSpiffs = true;
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("New MQTT port configured.");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "mqtt_user") {
-            if ( (value != "") && (value != myConfig.mqtt_user) ) {
-              strlcpy(myConfig.mqtt_user, value.c_str(), sizeof(myConfig.mqtt_user));
-              requestSaveToSpiffs = true;
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("New MQTT user configured.");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "mqtt_pwd") {
-            if ( (value != "") && (value != myConfig.mqtt_password) ) {
-              strlcpy(myConfig.mqtt_password, value.c_str(), sizeof(myConfig.mqtt_password));
-              requestSaveToSpiffs = true;
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("New MQTT password configured.");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "mqtt_pub_cycle") {
-            if ( (value.toInt() != myConfig.mqtt_publish_cycle) && (value.toInt() > 0) && (value.toInt() <= UINT8_MAX) ) {
-              myConfig.mqtt_publish_cycle = value.toInt();
-              requestSaveToSpiffs = true;
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("New MQTT pyblish cycle configured.");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          } else if (key == "timezone") {
-            if ( (value != myConfig.timezone) && (value != "") ) {
-              strlcpy(myConfig.timezone, value.c_str(), sizeof(myConfig.timezone));
-              requestSaveToSpiffsWithRestart = true;    // restarting could be prevented by reconfiguration via configTzTime()
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("New UTC offset configured.");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            } else {
-              #if LOG_LEVEL_BUILD >= 2
-              logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-              Serial.println("Configuration unchanged, do nothing");
-              #endif  /* LOG_LEVEL_BUILD >= 2 */
-            }
-          }
+          LogInfo("%s : %s", key.c_str(), value.c_str());
+          runCommand(key, value);
         }
       }
       if (webServer.argName(i) == "InputMethod") {  /* check for dedicated arguments */
         if (webServer.arg(i) != String(myConfig.input_method) && (webServer.arg(i).toInt() >= 0) && (webServer.arg(i).toInt() < 2)) { /* check range and if changed at all */
-          #if LOG_LEVEL_BUILD >= 2
-          logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-          Serial.println("Request FileSystem write with restart.");
-          #endif  /* LOG_LEVEL_BUILD >= 2 */
+          LogInfo("Request FileSystem write with restart.");
           myConfig.input_method = static_cast<bool>(webServer.arg(i).toInt());
           requestSaveToSpiffsWithRestart = true;
         } else {
-          #if LOG_LEVEL_BUILD >= 2
-          logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-          Serial.println("Configuration unchanged, do nothing");
-          #endif  /* LOG_LEVEL_BUILD >= 2 */
+          LogInfo("Configuration unchanged, do nothing");
         }
       }
       if (webServer.argName(i) == "Sensor") {  /* check for dedicated arguments */
         if (webServer.arg(i) != String(myConfig.sensor_type) && (webServer.arg(i).toInt() >= 0) && (webServer.arg(i).toInt() < 2)) { /* check range and if changed at all */
-          #if LOG_LEVEL_BUILD >= 2
-          logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-          Serial.println("Request FileSystem write with restart.");
-          #endif  /* LOG_LEVEL_BUILD >= 2 */
+          LogInfo("Request FileSystem write with restart.");
           myConfig.sensor_type = webServer.arg(i).toInt();
           requestSaveToSpiffsWithRestart = true;
         } else {
-          #if LOG_LEVEL_BUILD >= 2
-          logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-          Serial.println("Configuration unchanged, do nothing");
-          #endif  /* LOG_LEVEL_BUILD >= 2 */
+          LogInfo("Configuration unchanged, do nothing");
         }
       }
       if (isPost && webServer.argName(i) == "LogLevel") {  /* runtime console verbosity, nothing is persisted */
@@ -1744,8 +1525,7 @@ void handleWebServerClient(void) {
   #ifdef CFG_DEBUG_HTML
   /* high water mark of the continuation stack that executes loop(): the core's
      cont_check() reports 'Stack smashing detected' when this stack runs out */
-  Serial.print("Free ContStack after page send: ");
-  Serial.println(ESP.getFreeContStack());
+  LogInfo("Free ContStack after page send: %u", static_cast<unsigned int>(ESP.getFreeContStack()));
   #endif /* CFG_DEBUG_HTML */
 }
 
@@ -1757,32 +1537,20 @@ void handleHttpReset(void) {
 /* MQTT callback if a message was received */
 void messageReceived(String &topic, String &payload) {  // NOLINT
   if (topic == myMqttHelper.getTopicSystemRestartRequest()) {
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("[MQTT] Restart request received with value: " + payload);
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("[MQTT] Restart request received with value: %s", payload.c_str());
     if (payload == "PRESS") {
       systemRestartRequest = true;
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("[MQTT] Restart requested by MQTT");
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("[MQTT] Restart requested by MQTT");
     }
   } else if (topic == myMqttHelper.getTopicUpdateFirmware()) { /* HTTP Update */
     if (payload == "PRESS") {
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("[MQTT] Firmware updated triggered via MQTT");
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("[MQTT] Firmware updated triggered via MQTT");
       update_firmware = true;
       myMqttHelper.setTriggerRemoveDiscovered(false);
     }
   } else if (topic == myMqttHelper.getTopicTargetTempCmd()) { /* check incoming target temperature, don't set same target temperature as new*/
     if (!isNumericPayload(payload)) {
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("[MQTT] Non-numeric target temperature payload >> ignored: " + payload);
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("[MQTT] Non-numeric target temperature payload >> ignored: %s", payload.c_str());
     } else if (myThermostat.getTargetTemperature() != floatToInt(payload.toFloat())) {
       /* set new target temperature for heating control, min/max limitation inside (string to float to int16_t) */
       myThermostat.setTargetTemperature(floatToInt(payload.toFloat()));
@@ -1796,23 +1564,14 @@ void messageReceived(String &topic, String &payload) {  // NOLINT
       /* do nothing */
     }
   } else if (topic == myMqttHelper.getTopicChangeName()) {
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("[MQTT] New name received: " + payload);
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("[MQTT] New name received: %s", payload.c_str());
     if (payload != myConfig.name) {
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("[MQTT] Old name was: " + String(myConfig.name));
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("[MQTT] Old name was: %s", myConfig.name);
       strlcpy(myConfig.name, payload.c_str(), sizeof(myConfig.name));
       requestSaveToSpiffsWithRestart = true;
     }
   } else if (topic == myMqttHelper.getTopicChangeSensorCalib()) {
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("[MQTT] New sensor calibration parameters received: " + payload);
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("[MQTT] New sensor calibration parameters received: %s", payload.c_str());
 
     int16_t offset;
     int16_t factor;
@@ -1821,38 +1580,26 @@ void messageReceived(String &topic, String &payload) {  // NOLINT
       myThermostat.setSensorCalibData(factor, offset, true);
     }
   } else if (topic == myMqttHelper.getTopicChangeHysteresis()) {
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("[MQTT] New hysteresis parameter received: " + payload);
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("[MQTT] New hysteresis parameter received: %s", payload.c_str());
 
     if (!isNumericPayload(payload)) {
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("[MQTT] Non-numeric hysteresis payload >> ignored: " + payload);
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("[MQTT] Non-numeric hysteresis payload >> ignored: %s", payload.c_str());
     } else {
       myThermostat.setThermostatHysteresis(payload.toInt());
     }
   } else if (topic == myMqttHelper.getTopicOutsideTemperature()) {
     #ifdef CFG_DEBUG_OUTSIDE_TEMP
-    Serial.println("[MQTT] New outside temperature received: " + payload);
+    LogInfo("[MQTT] New outside temperature received: %s", payload.c_str());
     #endif /* CFG_DEBUG_OUTSIDE_TEMP */
     if (!isNumericPayload(payload)) {
       /* Home Assistant sends "unknown" / "unavailable" when its own outside temperature
          source has no value; toFloat() on such a payload is 0.0 and would drive the
          thermostat to a false outside temperature, so the payload is dropped */
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("[MQTT] Non-numeric outside temperature payload >> ignored");
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("[MQTT] Non-numeric outside temperature payload >> ignored");
     } else {
       myThermostat.setOutsideTemperature(floatToInt(payload.toFloat()));
     }
   } else {
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("[MQTT] Unknown command received: " + topic + " : " + payload);
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("[MQTT] Unknown command received: %s : %s", topic.c_str(), payload.c_str());
   }
 }

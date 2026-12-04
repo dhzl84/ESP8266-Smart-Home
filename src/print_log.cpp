@@ -1,6 +1,7 @@
 /*===================================================================================================================*/
 /* includes                                                                                                    */
 /*===================================================================================================================*/
+#include <stdarg.h>
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
@@ -101,14 +102,20 @@ void logHtmlAppend(char* row, size_t* rowLen, char c) {
 }
 
 /*===================================================================================================================*/
-/* the console tee: one instance, every translation unit that includes print_log.h prints through it             */
+/* logging                                                                                                           */
 /*===================================================================================================================*/
-ConsoleTee consoleTee;
+uint8_t logRuntimeLevel = LOG_WARNING;
 
-/* the [hh:mm:ss] prefix every console line starts with. Written straight into the capture and the console,
-   never through the tee itself, so the prefix cannot trigger another prefix. Before NTP has synced the clock
-   (epoch below 2020-01-01) the uptime since reset stands in, so boot lines carry a time base as well. */
-void ConsoleTee::emitTimestamp(void) {
+/* one line goes to the web console ring and, in debug builds, to the UART */
+static void logWrite(const char* text, size_t len) {
+  logCaptureBytes(reinterpret_cast<const uint8_t*>(text), len);
+  #ifdef CFG_DEBUG
+  Serial.write(reinterpret_cast<const uint8_t*>(text), len);
+  #endif
+}
+
+/* the [hh:mm:ss] prefix: NTP local time once the clock is synced, before that the uptime since reset */
+static void logWriteTimestamp(void) {
   char prefix[16];
   int len;
   const time_t now = time(nullptr);
@@ -124,24 +131,29 @@ void ConsoleTee::emitTimestamp(void) {
                    static_cast<unsigned int>((up / 60U) % 60U),
                    static_cast<unsigned int>(up % 60U));
   }
-  if (len <= 0) {
-    return;
+  if (len > 0) {
+    logWrite(prefix, static_cast<size_t>(len));
   }
-  flushSegment(reinterpret_cast<const uint8_t*>(prefix), static_cast<size_t>(len));
 }
 
-/*===================================================================================================================*/
-/* print level                                                                                                   */
-/*===================================================================================================================*/
-/* the verbosity the tee accepts at runtime: it starts at WARNING, so a fresh image shows errors and the
-   should-be-solved issues and stays quiet about the telemetry; every image compiles the INFO tier in now, so
-   the dropdown or the log_level command can raise it to INFO at runtime without recompiling. LOG_LEVEL_BUILD is
-   what the image compiled in, not what the tee shows - see print_log.h. */
-uint8_t logRuntimeLevel = LOG_WARNING;
-
-/* the level of the line printed next; LOG_ERROR for malfunctions and fallback, LOG_WARNING for a should-be-solved
-   issue, LOG_INFO for the running telemetry. A line feed in the tee resets to INFO, so the level only has to be
-   stated when it differs from the default. */
-void logSetLevel(uint8_t level) {
-  consoleTee.setLevel(level);
+void logPrintf(uint8_t level, PGM_P format, ...) {
+  if (level > logRuntimeLevel) {
+    return;
+  }
+  static char line[LOG_LINE_BYTES];  /* static: spares the 4 kB cont stack of the ESP8266 */
+  va_list args;
+  va_start(args, format);
+  const int written = vsnprintf_P(line, sizeof(line), format, args);
+  va_end(args);
+  if (written < 0) {
+    return;
+  }
+  size_t len = static_cast<size_t>(written);
+  if (len >= sizeof(line)) {
+    len = sizeof(line) - 1;
+    memcpy(line + len - 3, "...", 3);
+  }
+  logWriteTimestamp();
+  logWrite(line, len);
+  logWrite("\n", 1);
 }
