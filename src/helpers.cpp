@@ -153,8 +153,12 @@ String millisFormatted(void) {
   t = t % 3600;
   uint16_t m = t / 60;
   uint16_t s = t % 60;
-
+  #if CFG_BOARD_ESP8266
   (void) snprintf(char_buffer, sizeof(char_buffer), "%uT %02u:%02u:%02u", d, h, m, s);
+  #elif CFG_BOARD_ESP32
+  (void) snprintf(char_buffer, sizeof(char_buffer), "%luT %02lu:%02u:%02u", d, h, m, s);
+  #else
+  #endif
   LogInfo("%s", char_buffer);
 
   return String(char_buffer);
