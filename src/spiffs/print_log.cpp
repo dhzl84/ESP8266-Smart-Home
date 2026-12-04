@@ -6,7 +6,7 @@
  * Bei Fehlschlag des FS-Zugriffs wird der Default-Wert verwendet.        */
 
 #include <Arduino.h>
-#include "print_log.h"   /* logRuntimeLevel extern, LogError, LogWarning, LogInfo */
+#include "../print_log.h"   /* logRuntimeLevel extern, LogError, LogWarning, LogInfo */
 #include "spiffs/spiffs.h"   /* littlefs_begin(), openLittlefs() — LittleFS-Persistenz für logRuntimeLevel */
 
 /* Pfade unter LittleFS, nicht auf dem SPIFFS-Root (vermeidet Konflikte mit anderen Dateien) */
