@@ -7,7 +7,7 @@
 
 #include <Arduino.h>
 #include <LittleFS.h>
-#include "print_log.h"
+#include "print_log.h"   /* LOG_ERROR, LOG_WARNING, LOG_INFO, logRuntimeLevel, LogError, LogWarning, LogInfo */
 
 /* Pfade unter LittleFS, nicht auf dem SPIFFS-Root (vermeidet Konflikte mit anderen Dateien) */
 #define LOG_LEVEL_FILE "/log_runtime_level.dat"
