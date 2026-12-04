@@ -16,7 +16,7 @@
 #include "time.h"
 #include "website.h"      /* the page module: htmlStreamPage() and the page resources live in website.cpp */
 #include "print_log.h"
-#include "spiffs/spiffs.h"   /* LittleFS-Persistenz für logRuntimeLevel */
+#include "spiffs/spiffs.h"   /* littlefs_begin(), openLittlefs() — LittleFS-Persistenz für logRuntimeLevel */
 
 /*===================================================================================================================*/
 /* GPIO config */
