@@ -6,7 +6,7 @@
  * Bei Fehlschlag des FS-Zugriffs wird der Default-Wert verwendet.        */
 
 #include <Arduino.h>
-#include "LittleFS.h"
+#include <LittleFS.h>
 #include "print_log.h"
 
 /* Pfade unter LittleFS, nicht auf dem SPIFFS-Root (vermeidet Konflikte mit anderen Dateien) */
