@@ -138,7 +138,6 @@ Every five minutes the device fetches the version file, compares it to its own `
 ### Versioning and logging
 
 * The version is a CalVer triple `YEAR.MONTH.PATCH` kept in `build_number.py`. A build bumps it by editing those constants; the pre-build script writes `src/version.h` (plus the `version` file) with `VERSION`, build timestamp and a `r` / `d` prefix for release / debug images, so the installed firmware shows up in the web page, the MQTT payloads and the logs.
-* `LOG_LEVEL_BUILD` (build flag) decides which log statements are compiled in: level 0/1 in every image, level 2 only where `LOG_LEVEL_BUILD >= 2` (all release environments set it to 2, debug builds use 3).
 * At runtime the verbosity is additionally gated with `logSetLevel()`; levels 0, 1 and 2 map to error, warning and info. `src/print_log.h` is the reference - level 2 lines are emitted only while the runtime level is 2, which keeps the console window and serial log short unless a debug session asks for the dumps.
 
 ### CI
@@ -152,7 +151,6 @@ Every five minutes the device fetches the version file, compares it to its own `
 ### Versioning and logging
 
 * The version is a CalVer triple `YEAR.MONTH.PATCH` kept in `build_number.py`. A build bumps it by editing those constants; the pre-build script writes `src/version.h` (plus the `version` file) with `VERSION`, build timestamp and a `r` / `d` prefix for release / debug images, so the installed firmware shows up in the web page, the MQTT payloads and the logs.
-* `LOG_LEVEL_BUILD` (build flag) decides which log statements are compiled in: level 0/1 in every image, level 2 only where `LOG_LEVEL_BUILD >= 2` (all release environments set it to 2, debug builds use 3).
 * At runtime the verbosity is additionally gated with `logSetLevel()`; levels 0, 1 and 2 map to error, warning and info. `src/print_log.h` is the reference - level 2 lines are emitted only while the runtime level is 2, which keeps the console window and serial log short unless a debug session asks for the dumps.
 
 ### General hints
