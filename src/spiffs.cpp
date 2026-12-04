@@ -2,8 +2,6 @@
 #include "ArduinoJson.h"
 #include "print_log.h"
 
-#include "print_log.h"  /* last include: renames the identifier Serial to the console capture tee, see print_log.h */
-
 /*
 {
   "name":"ABCDEFGHIJKLMNOPQRSTUVWXYZ",
@@ -41,6 +39,25 @@
    size plus the LittleFS and MQTT call chains overflows the stack. */
 #define cCONFIG_JSON_SIZE 1536
 
+#ifdef CFG_DEBUG
+/* pretty print a document, one log call per line so that no line exceeds the log buffer */
+static void logJson(const JsonDocument& doc) {
+  String text;
+  serializeJsonPretty(doc, text);
+  int start = 0;
+  while (start < static_cast<int>(text.length())) {
+    int end = text.indexOf('\n', start);
+    if (end < 0) {
+      end = text.length();
+    }
+    String line = text.substring(start, end);
+    line.replace("\r", "");
+    LogInfo("%s", line.c_str());
+    start = end + 1;
+  }
+}
+#endif  /* CFG_DEBUG */
+
 // Loads the configuration from a file
 void loadConfiguration(Configuration &config) { // NOLINT: pass by reference
   // Open file for reading
@@ -49,18 +66,12 @@ void loadConfiguration(Configuration &config) { // NOLINT: pass by reference
 
   DynamicJsonDocument jsonDoc(cCONFIG_JSON_SIZE);  /* heap, see cCONFIG_JSON_SIZE */
   if (!file) {
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Failed to open configuration, using defaults");
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogError("Failed to open configuration, using defaults");
     jsonDoc.clear();
   } else if (jsonDoc.capacity() < cCONFIG_JSON_SIZE) {
     file.close();
     delay(1);  // let the UART/WiFi interrupt work after LittleFS access
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_ERROR);   /* ERROR: fallback to default configuration, the device cannot work from disk */
-    Serial.println("Not enough heap for configuration, using defaults");
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogError("Not enough heap for configuration, using defaults");
     jsonDoc.clear();
   } else {
     DeserializationError error = deserializeJson(jsonDoc, file);
@@ -68,22 +79,15 @@ void loadConfiguration(Configuration &config) { // NOLINT: pass by reference
     delay(1);  // let the UART/WiFi interrupt work after LittleFS access
 
     if (error || jsonDoc.overflowed()) {
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_ERROR);   /* ERROR: deserializeJson failed, falling back to default configuration */
-      Serial.print(F("deserializeJson() failed with code "));
-      Serial.println(error ? error.c_str() : "NoMemory");
-      logSetLevel(LOG_ERROR);   /* ERROR: fallback to default configuration */
-      Serial.println("Using default configuration");
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogError("deserializeJson() failed with code %s", error ? error.c_str() : "NoMemory");
+      LogError("Using default configuration");
       jsonDoc.clear();
     }
   }
 
   /* CFG_DEBUG on purpose: the dump carries wifiPwd / mqttPwd and the console window is readable by any LAN host */
   #ifdef CFG_DEBUG
-  serializeJsonPretty(jsonDoc, Serial);
-  logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-  Serial.println();
+  logJson(jsonDoc);
   #endif  /* CFG_DEBUG */
 
   // Copy values from the jsonDoc to the Config, if the key doesn't exist, load the default config
@@ -119,10 +123,7 @@ bool saveConfiguration(const Configuration &config) {
   DynamicJsonDocument jsonDoc(cCONFIG_JSON_SIZE);  /* heap, see cCONFIG_JSON_SIZE */
 
   if (jsonDoc.capacity() < cCONFIG_JSON_SIZE) {
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Not enough heap for configuration, file not written");
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("Not enough heap for configuration, file not written");
     return false;
   }
 
@@ -130,10 +131,7 @@ bool saveConfiguration(const Configuration &config) {
     File file = FileSystem.open(filename, "r");
     delay(1);  // let the UART/WiFi interrupt work after LittleFS access
     if (!file) {
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("Failed to open configuration, file not written");
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("Failed to open configuration, file not written");
       return false;
     }
 
@@ -144,47 +142,38 @@ bool saveConfiguration(const Configuration &config) {
     if (error || jsonDoc.overflowed()) {
       /* Do not compare fields from a partial document. Keep the file and retry later. */
       jsonDoc.clear();
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.print(F("deserializeJson() failed with code "));
-      Serial.println(error ? error.c_str() : "NoMemory");
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("deserializeJson() failed with code %s", error ? error.c_str() : "NoMemory");
       return false;
     }
 
     #ifdef CFG_DEBUG
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("FileSystem content:");
-    serializeJsonPretty(jsonDoc, Serial);
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println();
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("Check FileSystem vs. current config, 0 is equal, 1 is diff.");
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.print((config.name ==                    jsonDoc["name"]) ? false : true);
-    Serial.print((config.thermostat_mode ==         jsonDoc["mode"]) ? false : true);
-    Serial.print((config.ssid ==                    jsonDoc["ssid"]) ? false : true);
-    Serial.print((config.wifi_password ==           jsonDoc["wifiPwd"]) ? false : true);
-    Serial.print((config.mqtt_host ==               jsonDoc["mqttHost"]) ? false : true);
-    Serial.print((config.mqtt_port ==               jsonDoc["mqttPort"]) ? false : true);
-    Serial.print((config.mqtt_user ==               jsonDoc["mqttUser"]) ? false : true);
-    Serial.print((config.mqtt_password ==           jsonDoc["mqttPwd"]) ? false : true);
-    Serial.print((config.target_temperature ==      jsonDoc["tTemp"]) ? false : true);
-    Serial.print((config.temperature_hysteresis ==  jsonDoc["tHyst"]) ? false : true);
-    Serial.print((config.calibration_factor ==      jsonDoc["calibF"]) ? false : true);
-    Serial.print((config.calibration_offset ==      jsonDoc["calibO"]) ? false : true);
-    Serial.print((config.update_server_address ==   jsonDoc["updServer"]) ? false : true);
-    Serial.print((config.sensor_update_interval ==  jsonDoc["sensUpdInterval"]) ? false : true);
-    Serial.print((config.mqtt_publish_cycle ==      jsonDoc["mqttPubCycle"]) ? false : true);
-    Serial.print((config.input_method ==            jsonDoc["inputMethod"]) ? false : true);
-    Serial.print((config.sensor_type ==             jsonDoc["sensor"]) ? false : true);
-    Serial.print((config.display_brightness ==      jsonDoc["dispBrightn"]) ? false : true);
-    Serial.print((config.discovery_enabled ==       jsonDoc["discovery"]) ? false : true);
-    Serial.print((config.timezone ==                jsonDoc["tz"]) ? false : true);
-    Serial.print((config.display_enabled ==         jsonDoc["dispEna"]) ? false : true);
-    Serial.print((config.auto_update ==             jsonDoc["autoUpd"]) ? false : true);
-    Serial.print((config.planned_restart ==         jsonDoc["planRestart"]) ? false : true);
-    Serial.println();
+    LogInfo("FileSystem content:");
+    logJson(jsonDoc);
+    LogInfo("Check FileSystem vs. current config, 0 is equal, 1 is diff.");
+    LogInfo("%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d",
+      (config.name == jsonDoc["name"]) ? 0 : 1,
+      (config.thermostat_mode == jsonDoc["mode"]) ? 0 : 1,
+      (config.ssid == jsonDoc["ssid"]) ? 0 : 1,
+      (config.wifi_password == jsonDoc["wifiPwd"]) ? 0 : 1,
+      (config.mqtt_host == jsonDoc["mqttHost"]) ? 0 : 1,
+      (config.mqtt_port == jsonDoc["mqttPort"]) ? 0 : 1,
+      (config.mqtt_user == jsonDoc["mqttUser"]) ? 0 : 1,
+      (config.mqtt_password == jsonDoc["mqttPwd"]) ? 0 : 1,
+      (config.target_temperature == jsonDoc["tTemp"]) ? 0 : 1,
+      (config.temperature_hysteresis == jsonDoc["tHyst"]) ? 0 : 1,
+      (config.calibration_factor == jsonDoc["calibF"]) ? 0 : 1,
+      (config.calibration_offset == jsonDoc["calibO"]) ? 0 : 1,
+      (config.update_server_address == jsonDoc["updServer"]) ? 0 : 1,
+      (config.sensor_update_interval == jsonDoc["sensUpdInterval"]) ? 0 : 1,
+      (config.mqtt_publish_cycle == jsonDoc["mqttPubCycle"]) ? 0 : 1,
+      (config.input_method == jsonDoc["inputMethod"]) ? 0 : 1,
+      (config.sensor_type == jsonDoc["sensor"]) ? 0 : 1,
+      (config.display_brightness == jsonDoc["dispBrightn"]) ? 0 : 1,
+      (config.discovery_enabled == jsonDoc["discovery"]) ? 0 : 1,
+      (config.timezone == jsonDoc["tz"]) ? 0 : 1,
+      (config.display_enabled == jsonDoc["dispEna"]) ? 0 : 1,
+      (config.auto_update == jsonDoc["autoUpd"]) ? 0 : 1,
+      (config.planned_restart == jsonDoc["planRestart"]) ? 0 : 1);
     #endif  /* CFG_DEBUG */
 
     /* check if FileSystem content is equal to avoid delete and write */
@@ -250,10 +239,7 @@ bool saveConfiguration(const Configuration &config) {
     if (jsonDoc.overflowed()) {
       /* incomplete document, keep the old file instead of storing half a configuration */
       ret = false;
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("Configuration does not fit into JSON document, file not written");
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("Configuration does not fit into JSON document, file not written");
     } else {
       /* Write to a temp file first, then rename: removing the config before writing
          (previous order) lost the whole configuration on a crash between the two steps.
@@ -266,10 +252,7 @@ bool saveConfiguration(const Configuration &config) {
       // Serialize JSON to temp file
       if (!file || serializeJson(jsonDoc, file) == 0) {
         ret = false;
-        #if LOG_LEVEL_BUILD >= 2
-        logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-        Serial.println("Failed to write temp file, keeping old configuration");
-        #endif  /* LOG_LEVEL_BUILD >= 2 */
+        LogInfo("Failed to write temp file, keeping old configuration");
         if (file) {
           file.close();
           delay(1);
@@ -280,49 +263,31 @@ bool saveConfiguration(const Configuration &config) {
         }
       } else {
         #ifdef CFG_DEBUG
-        logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-        Serial.println("new FileSystem content:");
-        serializeJsonPretty(jsonDoc, Serial);
-        logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-        Serial.println();
+        LogInfo("new FileSystem content:");
+        logJson(jsonDoc);
         #endif  /* CFG_DEBUG */
         file.close();
         delay(1);  // let the UART/WiFi interrupt work after LittleFS access
 
         if (FileSystem.remove(filename)) {
-          #if LOG_LEVEL_BUILD >= 2
-          logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-          Serial.println("Removing old FileSystem file succeeded");
-          #endif  /* LOG_LEVEL_BUILD >= 2 */
+          LogInfo("Removing old FileSystem file succeeded");
         } else if (!FileSystem.exists(filename)) {
-          #if LOG_LEVEL_BUILD >= 2
-          logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-          Serial.println("No old FileSystem file, nothing to remove");
-          #endif  /* LOG_LEVEL_BUILD >= 2 */
+          LogInfo("No old FileSystem file, nothing to remove");
         } else {
           ret = false;
-          #if LOG_LEVEL_BUILD >= 2
-          logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-          Serial.println("Removing old FileSystem file failed");
-          #endif  /* LOG_LEVEL_BUILD >= 2 */
+          LogInfo("Removing old FileSystem file failed");
         }
         delay(1);  // let the UART/WiFi interrupt work after LittleFS access
 
         if (!FileSystem.rename(configtmpname, filename)) {
           ret = false;
-          #if LOG_LEVEL_BUILD >= 2
-          logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-          Serial.println("Renaming temp file over configuration failed");
-          #endif  /* LOG_LEVEL_BUILD >= 2 */
+          LogInfo("Renaming temp file over configuration failed");
         }
         delay(1);  // let the UART/WiFi interrupt work after LittleFS access
       }
     }
   } else {
-    #if LOG_LEVEL_BUILD >= 2
-    logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-    Serial.println("FileSystem content equals current config, no FileSystem write necessary");
-    #endif  /* LOG_LEVEL_BUILD >= 2 */
+    LogInfo("FileSystem content equals current config, no FileSystem write necessary");
   }
   return ret;
 }
@@ -335,22 +300,16 @@ String readSpiffs(String file) {
     File f = FileSystem.open(file, "r");
     yield();  // yield after LittleFS open()
     if (!f) {
-      #if LOG_LEVEL_BUILD >= 2
-      logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-      Serial.println("oh no, failed to open file: " + file);
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
+      LogInfo("oh no, failed to open file: %s", file.c_str());
       /* TODO: Error handling */
     } else {
       fileContent = f.readStringUntil('\n');
       f.close();
       delay(1);  // let the UART/WiFi interrupt work after LittleFS access
 
-      #if LOG_LEVEL_BUILD >= 2
       if (fileContent == "") {
-        logSetLevel(LOG_INFO);   /* level 2: the dumps, hidden at a runtime level below 2 */
-        Serial.println("File " + file + " is empty");
+        LogInfo("File %s is empty", file.c_str());
       }
-      #endif  /* LOG_LEVEL_BUILD >= 2 */
     }
   }
   return fileContent;
