@@ -148,11 +148,6 @@ Every five minutes the device fetches the version file, compares it to its own `
 * builds `default_envs` (`8266_thermostat_release_ota` and `32_thermostat`)
 * runs `cpplint --recursive src` as a hard gate; `CPPLINT.cfg` holds the project's filters, so a missing trailing newline or a style nit fails the build
 
-### Versioning and logging
-
-* The version is a CalVer triple `YEAR.MONTH.PATCH` kept in `build_number.py`. A build bumps it by editing those constants; the pre-build script writes `src/version.h` (plus the `version` file) with `VERSION`, build timestamp and a `r` / `d` prefix for release / debug images, so the installed firmware shows up in the web page, the MQTT payloads and the logs.
-* At runtime the verbosity is additionally gated with `logSetLevel()`; levels 0, 1 and 2 map to error, warning and info. `src/print_log.h` is the reference - level 2 lines are emitted only while the runtime level is 2, which keeps the console window and serial log short unless a debug session asks for the dumps.
-
 ### General hints
 
 The device is meant to be used from Home Assistant; `home_assistant/templates/` holds the automation and history-stats templates that go with these devices.
