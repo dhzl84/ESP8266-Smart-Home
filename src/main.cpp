@@ -349,6 +349,12 @@ void FS_INIT(void) {  // initializes the FileSystem when first used and loads th
 
   loadConfiguration(myConfig);  // load config
 
+  /* log_runtime_level is part of the configuration (logLevel in /configJSON) and is used directly by the logger,
+     so the level picked on the web page is in force again after a reboot; clamp a hand-edited value */
+  if (myConfig.log_runtime_level > static_cast<uint8_t>(LOG_INFO)) {
+    myConfig.log_runtime_level = static_cast<uint8_t>(LOG_WARNING);
+  }
+
   LogInfo("My name is: %s", myConfig.name);
 }
 
@@ -1240,15 +1246,22 @@ void mqttPubState(void) {
 
 
 /* Runtime verbosity of the console window: 0 = errors, 1 = warnings, 2 = info. The dropdown of the web page
-   and the log_level command both land here, so both clamp the same way: values are persisted to LittleFS now. */
+   and the log_level command both land here, so both clamp the same way. The value is part of the configuration and
+   is not written here: FS_MAIN() is the only place that calls saveConfiguration(), so a change only requests it. */
 static void applyRuntimeLogLevel(int16_t requested) {
   if (requested < 0) {
     requested = 0;
   } else if (requested > LOG_INFO) {
     requested = LOG_INFO;
   }
-  logRuntimeLevel = static_cast<uint8_t>(requested);
-  LogInfo("Runtime log level set to %u", static_cast<unsigned int>(logRuntimeLevel));
+  if (static_cast<uint8_t>(requested) == myConfig.log_runtime_level) {
+    LogInfo("Runtime log level unchanged, do nothing");
+    return;
+  }
+  myConfig.log_runtime_level = static_cast<uint8_t>(requested);
+  requestSaveToSpiffs = true;
+  LogInfo("Runtime log level set to %u, FileSystem write requested",
+          static_cast<unsigned int>(myConfig.log_runtime_level));
 }
 
 /*===================================================================================================================*/
@@ -1491,8 +1504,8 @@ void handleWebServerClient(void) {
           LogInfo("Configuration unchanged, do nothing");
         }
       }
-      if (isPost && webServer.argName(i) == "LogLevel") {  /* runtime console verbosity, nothing is persisted */
-        if (static_cast<int16_t>(webServer.arg(i).toInt()) != static_cast<int16_t>(logRuntimeLevel)) {
+      if (isPost && webServer.argName(i) == "LogLevel") {  /* runtime console verbosity, stored in the configuration */
+        if (static_cast<int16_t>(webServer.arg(i).toInt()) != static_cast<int16_t>(myConfig.log_runtime_level)) {
           applyRuntimeLogLevel(static_cast<int16_t>(webServer.arg(i).toInt()));
         }
       }

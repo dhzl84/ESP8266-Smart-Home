@@ -3,6 +3,7 @@
 #include "board.h"
 #include "config.h"
 #include "version.h"
+#include "print_log.h"  /* LOG_WARNING: the boot default of log_runtime_level */
 
 /* the config.h file contains your personal configuration of the parameters below: 
   #define WIFI_SSID                   "xxx"
@@ -53,11 +54,14 @@ struct Configuration {
   bool          display_enabled;
   bool          auto_update;
   bool          planned_restart;
-  uint8_t       log_runtime_level;             /* runtime console verbosity: 0 errors, 1 warnings, 2 info */
+  uint8_t       log_runtime_level = LOG_WARNING;  // 0 errors, 1 warnings, 2 info; FS_INIT() replaces it with logLevel
   String        available_firmware_version;
   String        binary_address;
   String        binary_version_address;
 };
+
+/* defined in main.cpp: print_log.cpp reads log_runtime_level from it, the web page renders the other settings */
+extern Configuration myConfig;
 
 /*===================================================================================================================*/
 /* WiFi link counters main.cpp owns; the status page renders them */

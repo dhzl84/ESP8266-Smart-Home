@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <time.h>
 #include "print_log.h"
+#include "main.h"          /* myConfig: the runtime level this build writes lives in the configuration */
 
 /*===================================================================================================================*/
 /* console ring                                                                                                */
@@ -104,9 +105,7 @@ void logHtmlAppend(char* row, size_t* rowLen, char c) {
 /*===================================================================================================================*/
 /* logging                                                                                                           */
 /*===================================================================================================================*/
-uint8_t logRuntimeLevel = LOG_WARNING;
-
-/* one line goes to the web console ring and, in debug builds, to the UART */
+/* one line goes to the web console ring and, in debug builds, to the UART; the level decides whether it is written */
 static void logWrite(const char* text, size_t len) {
   logCaptureBytes(reinterpret_cast<const uint8_t*>(text), len);
   #ifdef CFG_DEBUG
@@ -137,7 +136,7 @@ static void logWriteTimestamp(void) {
 }
 
 void logPrintf(uint8_t level, PGM_P format, ...) {
-  if (level > logRuntimeLevel) {
+  if (level > myConfig.log_runtime_level) {
     return;
   }
   static char line[LOG_LINE_BYTES];  /* static: spares the 4 kB cont stack of the ESP8266 */

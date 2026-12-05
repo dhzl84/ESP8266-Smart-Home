@@ -6,7 +6,7 @@
 /*===================================================================================================================*/
 /* LogError(), LogWarning() and LogInfo() take a printf format and its arguments. Each call writes one line (the
    line feed is added here), prefixed with [hh:mm:ss], into the RAM ring the web console shows and, in CFG_DEBUG
-   builds, to Serial. Which calls are written is decided at runtime by logRuntimeLevel alone.
+   builds, to Serial. Which calls are written is decided at runtime by myConfig.log_runtime_level alone (see main.h).
    The format must be a string literal; it is kept in flash. Lines longer than LOG_LINE_BYTES end in "...".
    Not for use in interrupt or SDK event context. */
 
@@ -59,7 +59,7 @@ void logHtmlAppend(char* row, size_t* rowLen, char c);  // NOLINT: out parameter
 #define LOG_WARNING 1  /* should be looked at, the device keeps working */
 #define LOG_INFO    2  /* running values and dumps */
 
-extern uint8_t logRuntimeLevel;  /* highest level that is written, defaults to LOG_WARNING */
+/* the level this build writes lives in the configuration: myConfig.log_runtime_level, declared in main.h */
 
 void logPrintf(uint8_t level, PGM_P format, ...) __attribute__((format(printf, 2, 3)));
 

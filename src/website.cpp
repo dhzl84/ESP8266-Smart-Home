@@ -643,20 +643,18 @@ void htmlStreamPage(void) {
   htmlRow4Int("display_enabled", "0 | 1", myConfig.display_enabled, "Display always on or only on user interaction");
   htmlRow4Int("display_brightness", "Range: 0 .. +255, LSB: 1 step", myConfig.display_brightness, "Brightness of OLED display");
   htmlRow4("timezone", "string", myConfig.timezone, "Timezone for NTP, pick from this list: https://github.com/nayarsystems/posix_tz_db/blob/master/zones.csv");
-  htmlRow4("console_clear", "1", "none", "Clear the console output window (last window at the bottom of the page)");
-  htmlRow4Int("log_level", "0..2", logRuntimeLevel, "Console window verbosity: 0 errors, 1 warnings, 2 info");
   htmlSendText(htmlCommandsTableClose);
   HTML_SEND_FLASH("</details>\n");
 
   /* CONSOLE LOG LEVEL: the runtime verbosity of the window right below, and the button that empties it. The
-     level is not persisted: the next boot starts at LOG_WARNING again. The form is 'live', so neither press reloads the
-     page: the tab posts, then polls and repaints the console window. */
+     level is stored in the configuration, so the next boot starts with the value picked here. The form is 'live', so
+     neither press reloads the page: the tab posts, then polls and repaints the console window. */
   HTML_SEND_FLASH("<section class='card'><div class='label'>Console log level</div>");
   HTML_SEND_FLASH("<form method='POST' action='/' autocomplete='off' class='live'>");
   HTML_SEND_FLASH("<div class='field'><div class='row'><select name='LogLevel' aria-label='Console log level'>");
-  htmlSendTextPtr(logRuntimeLevel == LOG_ERROR ? "<option value='0' selected>Errors</option>" : "<option value='0'>Errors</option>");
-  htmlSendTextPtr(logRuntimeLevel == LOG_WARNING ? "<option value='1' selected>Warnings</option>" : "<option value='1'>Warnings</option>");
-  htmlSendTextPtr(logRuntimeLevel == LOG_INFO ? "<option value='2' selected>Info</option>" : "<option value='2'>Info</option>");
+  htmlSendTextPtr(myConfig.log_runtime_level == LOG_ERROR ? "<option value='0' selected>Errors</option>" : "<option value='0'>Errors</option>");
+  htmlSendTextPtr(myConfig.log_runtime_level == LOG_WARNING ? "<option value='1' selected>Warnings</option>" : "<option value='1'>Warnings</option>");
+  htmlSendTextPtr(myConfig.log_runtime_level == LOG_INFO ? "<option value='2' selected>Info</option>" : "<option value='2'>Info</option>");
   HTML_SEND_FLASH("</select><input type='submit' value='Set Log Level'>");
   HTML_SEND_FLASH("<button type='submit' name='cmd' value='console_clear:1' class='plain'>Clear Log</button></div></div>");
     htmlSendText(htmlFormClose);

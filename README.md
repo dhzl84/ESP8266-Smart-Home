@@ -138,7 +138,7 @@ Every five minutes the device fetches the version file, compares it to its own `
 ### Versioning and logging
 
 * The version is a CalVer triple `YEAR.MONTH.PATCH` kept in `build_number.py`. A build bumps it by editing those constants; the pre-build script writes `src/version.h` (plus the `version` file) with `VERSION`, build timestamp and a `r` / `d` prefix for release / debug images, so the installed firmware shows up in the web page, the MQTT payloads and the logs.
-* At runtime the verbosity is additionally gated with `logSetLevel()`; levels 0, 1 and 2 map to error, warning and info. `src/print_log.h` is the reference - level 2 lines are emitted only while the runtime level is 2, which keeps the console window and serial log short unless a debug session asks for the dumps.
+* At runtime the verbosity is additionally gated with `logSetLevel()`; levels 0, 1 and 2 map to error, warning and info. `src/print_log.h` is the reference - level 2 lines are emitted only while the runtime level is 2, which keeps the console window and serial log short unless a debug session asks for the dumps. The level picked on the web page is stored as `logLevel` in the configuration, so it survives a reboot.
 
 ### CI
 
