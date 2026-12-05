@@ -11,8 +11,8 @@ jobs:
   build_var1:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v1
-      - uses: actions/setup-python@v1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3' # Version range or exact version of a Python version to use, using semvers version range syntax.
           architecture: 'x64' # optional x64 or x86. Defaults to x64 if not specified
@@ -31,7 +31,10 @@ jobs:
           ls -l
           mv config.h src/config.h
           platformio run
-      - name: clang-tidy
-        run: |
-          cd /home/dhzl84/ESP8266-Smart-Home
-          ./.clang-tidy --config=.clang-tidy --format-style=llvm-clang --check-header-filter='.*' $(find src -name '*.cpp' -or -name '*.h')
+      - name: cpplint
+        # clang-tidy cannot analyse these translation units: the Xtensa GCC
+        # toolchain is not an LLVM target, so a host clang mixes glibc with the
+        # Arduino/newlib headers and rejects the 32-bit-long assumptions of the
+        # ESP8266 core. cpplint is the static gate; CPPLINT.cfg holds the
+        # project's filters.
+        run: cpplint --recursive src

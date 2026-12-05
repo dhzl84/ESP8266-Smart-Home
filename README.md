@@ -146,7 +146,7 @@ Every five minutes the device fetches the version file, compares it to its own `
 
 * generates the dummy `config.h` via `config.sh`
 * builds `default_envs` (`8266_thermostat_release_ota` and `32_thermostat`)
-* runs `clang-tidy` over `src/` as a hard gate (format check + static analysis)
+* runs `cpplint --recursive src` as a hard gate; `CPPLINT.cfg` holds the project's filters, so a missing trailing newline or a style nit fails the build
 
 ### Versioning and logging
 
