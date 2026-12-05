@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - '20[0-9][0-9].[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'CalVer version to build, must match build_number.py'
+        required: true
+      publish:
+        description: 'create the GitHub release (otherwise only build and stage the images)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3' # Version range or exact version of a Python version to use, using semvers version range syntax.
+          architecture: 'x64' # optional x64 or x86. Defaults to x64 if not specified
+      - name: install packages
+        run: |
+          pip install -U platformio
+          pip install cpplint
+      - name: cpplint
+        run: cpplint --recursive src
+      - name: Build release image
+        run: |
+          chmod a+x config.sh
+          ./config.sh
+          mv config.h src/config.h
+          platformio run -e 8266_thermostat_release_ota
+      - name: Verify the image belongs to this tag
+        run: |
+          BUILT=$(cat .pio/build/8266_thermostat_release_ota/version)
+          echo "tag=${VERSION} built=${BUILT}"
+          if [ "${BUILT}" != "${VERSION}" ]; then
+            echo "::error::build_number.py produced ${BUILT} but the tag says ${VERSION} - bump the version before tagging"
+            exit 1
+          fi
+          # compress_firmware.py keeps the uncompressed image as .big and gzips the .bin in place
+          test -s .pio/build/8266_thermostat_release_ota/firmware.bin.big
+          gzip -t .pio/build/8266_thermostat_release_ota/firmware.bin
+          mkdir -p dist
+          cp .pio/build/8266_thermostat_release_ota/firmware.bin dist/firmware.bin
+          cp .pio/build/8266_thermostat_release_ota/version dist/version
+          ls -l dist
+          echo "uncompressed $(stat -c%s .pio/build/8266_thermostat_release_ota/firmware.bin.big) bytes," \
+               "compressed $(stat -c%s dist/firmware.bin) bytes"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-${{ env.VERSION }}
+          path: dist/
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<EOF
+          ESP8266 release image for firmware version ${VERSION}, built from ${GITHUB_SHA:0:7} with the \`8266_thermostat_release_ota\` environment.
+
+          | asset | purpose |
+          | --- | --- |
+          | \`firmware.bin\` | gzip-compressed OTA image, upload as \`<update server>/firmware.bin\` |
+          | \`version\` | plain-text version for \`<update server>/version\`, e.g. \`${VERSION}\` |
+
+          The device compares \`/version\` to its own \`VERSION\` and pulls \`/firmware.bin\` when they differ. The image is already compressed (\`compress_firmware.py\` runs as a post action of the release environment), so do not gzip it again.
+          EOF
+          gh release create "${VERSION}" dist/firmware.bin dist/version \
+            --title "${VERSION}" \
+            --notes-file notes.md

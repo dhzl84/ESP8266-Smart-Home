@@ -148,6 +148,8 @@ Every five minutes the device fetches the version file, compares it to its own `
 * builds `default_envs` (`8266_thermostat_release_ota` and `32_thermostat`)
 * runs `cpplint --recursive src` as a hard gate; `CPPLINT.cfg` holds the project's filters, so a missing trailing newline or a style nit fails the build
 
+`.github/workflows/release.yml` runs when a CalVer tag (`2026.11.11` style) is pushed: it builds `8266_thermostat_release_ota`, aborts when `build_number.py` does not match the tag, and attaches the gzip-compressed `firmware.bin` (ready for `<update server>/firmware.bin`) plus the matching `version` file to the GitHub release. The job can also be dispatched by hand, with publishing off, to check a build.
+
 ### General hints
 
 The device is meant to be used from Home Assistant; `home_assistant/templates/` holds the automation and history-stats templates that go with these devices.
