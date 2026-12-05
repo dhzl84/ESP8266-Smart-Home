@@ -5,7 +5,7 @@ import calendar
 
 YEAR = '2026'
 MONTH = '12'
-PATCH = '0'
+PATCH = '1'
 
 VERSION = ".".join([YEAR,MONTH,PATCH])
 
